@@ -1,6 +1,7 @@
 package com.carlesso.goalfather.application.service
 
 import com.carlesso.goalfather.application.metrics.GoalfatherMetrics
+import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.`in`.NationalTeamClock
 import com.carlesso.goalfather.application.port.`in`.PlayRoundUseCase
 import com.carlesso.goalfather.application.port.out.ClubClaimRepository
@@ -212,6 +213,9 @@ class PlayRoundService(
     // Janelas de transferência (issue #137): a proposta pendente morre quando
     // a janela do comprador fecha. Default sem relógio: não expira nada.
     private val transferWindows: TransferWindowGuard = TransferWindowGuard.UNRESTRICTED,
+    // Clube da IA como vendedor (issue #140): responde às propostas pendentes
+    // a cada virada de encaixe. Default sem decisões para os testes à mão.
+    private val aiSellers: AiSellerDesk = AiSellerDesk.NONE,
 ) : PlayRoundUseCase {
 
     private val simulationTimer: Timer = meterRegistry.timer(GoalfatherMetrics.ROUND_SIMULATION)
@@ -548,6 +552,10 @@ class PlayRoundService(
         // Janela fechada (issue #137): o relógio já está no próximo encaixe
         // (agendado acima), e a janela do comprador é lida na data dele.
         secondaryEffect("offer_windows") { expireOffersOutsideWindow() }
+        // Clube da IA responde às propostas (issue #140), DEPOIS do prazo e da
+        // janela: não aceita o que acabou de expirar, e a contraproposta nasce
+        // com o prazo inteiro do comprador.
+        secondaryEffect("offer_ai_decisions") { aiSellers.decide(round.matchday) }
 
         // RoundFinished é sempre o último evento do stream (sinal de "rodada
         // encerrada"); os SeasonFinished, quando há, vêm logo antes dele —

@@ -2,6 +2,7 @@ package com.carlesso.goalfather.adapter.out.persistence
 
 import com.carlesso.goalfather.adapter.out.persistence.entity.TransferOfferEntity
 import com.carlesso.goalfather.adapter.out.persistence.mapper.column
+import com.carlesso.goalfather.adapter.out.persistence.mapper.counterAmountColumn
 import com.carlesso.goalfather.adapter.out.persistence.mapper.expiryReasonColumn
 import com.carlesso.goalfather.adapter.out.persistence.mapper.toDomain
 import com.carlesso.goalfather.adapter.out.persistence.mapper.toEntity
@@ -55,12 +56,12 @@ class TransferOfferPersistenceAdapter(
     }
 
     override suspend fun findPending(): List<TransferOffer> = withContext(Dispatchers.IO) {
-        offerRepo.findAllByStatus(TransferOfferEntity.PENDING).map { it.toDomain() }
+        offerRepo.findAllByStatusIn(OPEN).map { it.toDomain() }
     }
 
     override suspend fun findPendingForPlayer(playerId: PlayerId): List<TransferOffer> =
         withContext(Dispatchers.IO) {
-            offerRepo.findAllByPlayerIdAndStatus(playerId.value, TransferOfferEntity.PENDING).map { it.toDomain() }
+            offerRepo.findAllByPlayerIdAndStatusIn(playerId.value, OPEN).map { it.toDomain() }
         }
 
     override suspend fun saveIfPending(offer: TransferOffer): Boolean = withContext(Dispatchers.IO) {
@@ -96,6 +97,9 @@ class TransferOfferPersistenceAdapter(
 
 /** Quantas propostas JÁ RESOLVIDAS a lista de um clube traz — as pendentes vêm todas. */
 internal const val RECENT_RESOLVED_LIMIT: Int = 50
+
+/** Os status de proposta viva (issue #140): esperando o vendedor ou o comprador. */
+private val OPEN: List<String> = listOf(TransferOfferEntity.PENDING, TransferOfferEntity.COUNTERED)
 
 /**
  * Transações síncronas das propostas (issue #63). Bean separado para que
@@ -165,4 +169,6 @@ private fun TransferOfferJpaRepository.saveIfPending(offer: TransferOffer): Int 
         status = offer.status.column(),
         expiryReason = offer.status.expiryReasonColumn(),
         slotsLeft = offer.slotsLeft,
+        amount = offer.amount.cents,
+        counterAmount = offer.status.counterAmountColumn(),
     )

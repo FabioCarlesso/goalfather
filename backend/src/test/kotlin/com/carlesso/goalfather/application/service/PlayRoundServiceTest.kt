@@ -1,11 +1,13 @@
 package com.carlesso.goalfather.application.service
 
 import java.time.LocalDate
+import com.carlesso.goalfather.domain.model.Matchday
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.Employment
 import com.carlesso.goalfather.test.InMemoryCatalogRepository
 import com.carlesso.goalfather.test.leagueMatch
 import com.carlesso.goalfather.test.testStandings
+import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.out.ClubClaimRepository
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
@@ -1180,6 +1182,31 @@ class PlayRoundServiceTest {
 
         // O prazo andou (1ª gravação) e a janela fechada a expirou (2ª).
         assertEquals(OfferStatus.Expired(ExpiryReason.WINDOW_CLOSED), saved.last().status)
+    }
+
+    @Test
+    fun `a virada do encaixe pede ao clube da IA que responda as propostas (issue 140)`() = runTest {
+        coEvery { leagueRepo.findRound(md(1)) } returns round
+        coEvery { leagueRepo.currentStandings() } returns listOf(standings)
+        coEvery { clubRepo.findById(any()) } returns homeClub
+        coEvery { clubRepo.findAll() } returns listOf(homeClub, awayClub)
+        coEvery { clubRepo.save(any()) } answers { ClubSaveResult.Saved(firstArg()) }
+        coEvery { leagueRepo.saveRound(any()) } just Runs
+        coEvery { leagueRepo.finishRound(any()) } returns true
+        coEvery { leagueRepo.saveStandings(any()) } just Runs
+        val decided = mutableListOf<Matchday>()
+        val withAi = PlayRoundService(
+            clubRepo, leagueRepo, readinessRepo, marketRepo, playerRepo, historyRepo, cupRepo, claimRepo, offerRepo,
+            InMemoryCatalogRepository(),
+            aiSellers = AiSellerDesk { decided += it },
+        )
+
+        withAi.stream(md(1)).toList()
+        // Replay do encaixe já encerrado: a IA não decide de novo.
+        coEvery { leagueRepo.findRound(md(1)) } returns round.copy(status = RoundStatus.Finished)
+        withAi.stream(md(1)).toList()
+
+        assertEquals(listOf(md(1)), decided)
     }
 
     @Test

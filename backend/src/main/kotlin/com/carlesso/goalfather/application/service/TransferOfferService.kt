@@ -1,14 +1,18 @@
 package com.carlesso.goalfather.application.service
 
+import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.`in`.TransferOfferUseCase
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.CompetitionCatalogRepository
 import com.carlesso.goalfather.application.port.out.LeagueRepository
 import com.carlesso.goalfather.application.port.out.TransferCompletion
 import com.carlesso.goalfather.application.port.out.TransferOfferRepository
+import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.ContractOffer
 import com.carlesso.goalfather.domain.model.ExpiryReason
+import com.carlesso.goalfather.domain.model.GameCompetition
+import com.carlesso.goalfather.domain.model.Matchday
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.OfferId
 import com.carlesso.goalfather.domain.model.OfferStatus
@@ -16,19 +20,30 @@ import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.model.RoundStatus
 import com.carlesso.goalfather.domain.model.TransferOffer
 import com.carlesso.goalfather.domain.result.OfferResult
+import com.carlesso.goalfather.domain.rules.AiDecision
 import com.carlesso.goalfather.domain.rules.OFFER_DEADLINE_SLOTS
 import com.carlesso.goalfather.domain.rules.PlayerResponse
+import com.carlesso.goalfather.domain.rules.aiSellerDecision
 import com.carlesso.goalfather.domain.rules.leagueStrengthOf
 import com.carlesso.goalfather.domain.rules.offerBlocker
 import com.carlesso.goalfather.domain.rules.playerResponse
+import com.carlesso.goalfather.domain.rules.releaseClauseOf
+import com.carlesso.goalfather.domain.rules.squadMarketValue
 import com.carlesso.goalfather.domain.rules.stature
 import com.carlesso.goalfather.domain.rules.transferredTo
+import java.time.LocalDate
+import kotlin.random.Random
 
 /**
- * Implementação de [TransferOfferUseCase] (issue #63). As regras — o que
- * bloqueia uma transferência, quais transições existem — são do domínio
- * (`offerBlocker`, `TransferOffer.accept()`...); aqui só se orquestra leitura,
- * posse e gravação.
+ * Implementação de [TransferOfferUseCase] (issue #63) e da mesa do vendedor da
+ * IA, [AiSellerDesk] (issue #140). As regras — o que bloqueia uma
+ * transferência, quais transições existem, quanto a IA pede — são do domínio
+ * (`offerBlocker`, `TransferOffer.accept()`, `aiSellerDecision`...); aqui só
+ * se orquestra leitura, posse e gravação.
+ *
+ * Todo acordo fechado passa por [closeDeal], venha ele do vendedor humano
+ * (aceite), do comprador (contraproposta aceita), da multa paga na criação ou
+ * do clube da IA na virada do encaixe. Uma transferência, um caminho.
  */
 class TransferOfferService(
     private val offerRepo: TransferOfferRepository,
@@ -39,7 +54,7 @@ class TransferOfferService(
     private val catalogRepo: CompetitionCatalogRepository,
     // Janela do comprador e limite de registros (issue #137).
     private val windows: TransferWindowGuard = TransferWindowGuard.UNRESTRICTED,
-) : TransferOfferUseCase {
+) : TransferOfferUseCase, AiSellerDesk {
 
     override suspend fun offersOf(clubId: ClubId): List<TransferOffer> = offerRepo.findByClub(clubId)
 
@@ -85,6 +100,14 @@ class TransferOfferService(
         )
         if (response is PlayerResponse.Refuses) return OfferResult.PlayerRefused(player.id, response)
 
+        // Multa paga (issue #140): o clube não decide, é obrigado a liberar. O
+        // jogador já disse "sim" aos termos acima, então o acordo fecha agora.
+        // Durante a simulação, nem nasce: o jogador não troca de clube no meio
+        // do encaixe, e o comprador tenta de novo depois.
+        val clause = releaseClauseOf(player, seller, catalog.leagueStrengthOf(seller))
+        val paysClause = clause != null && amount >= clause
+        if (paysClause) roundInProgress()?.let { return it }
+
         val offer = offerRepo.create(
             TransferOffer(
                 id = NEW_OFFER,
@@ -99,7 +122,15 @@ class TransferOfferService(
                 terms = terms,
             ),
         )
-        return OfferResult.Success(offer)
+        if (!paysClause) return OfferResult.Success(offer)
+        // Se o fechamento falhar (caixa, janela, lock), a proposta segue
+        // pendente: o clube da IA a aceita na virada (a multa decide por ele),
+        // e o técnico humano vendedor ainda pode aceitá-la.
+        return retryOnConflict(isConflict = { it is OfferResult.Conflict }) {
+            val current = offerRepo.findById(offer.id) ?: return@retryOnConflict OfferResult.OfferNotFound(offer.id)
+            val accepted = current.accept() ?: return@retryOnConflict closed(current)
+            closeDeal(current, accepted, seller = clubRepo.findById(current.sellerClubId) ?: seller)
+        }
     }
 
     /**
@@ -119,18 +150,53 @@ class TransferOfferService(
         val seller = clubRepo.findById(offer.sellerClubId) ?: return OfferResult.ClubNotFound(offer.sellerClubId)
         if (seller.ownerId != requesterId) return OfferResult.NotOwner
         val accepted = offer.accept() ?: return closed(offer)
+        roundInProgress()?.let { return it }
+        return closeDeal(offer, accepted, seller)
+    }
 
-        // Guarda da rodada (issue #63): durante a simulação o jogador não troca
-        // de clube. É uma checagem de leitura, não um lock — se a rodada começar
-        // entre ela e o commit, o lock otimista dos clubes ainda impede que a
-        // finalização da rodada e a transferência se pisem (a rodada relê e
-        // reaplica, issue #89); o que a guarda evita é o caso comum, o técnico
-        // aceitando com a rodada já rolando na tela dele.
-        val latest = leagueRepo.findLatest()
-        latest?.takeIf { it.status == RoundStatus.InProgress }?.let { return OfferResult.RoundInProgress(it.matchday) }
+    /**
+     * O comprador aceita a contraproposta do clube da IA (issue #140): o
+     * acordo sai pelo valor pedido. Mesmo retry do aceite do vendedor.
+     */
+    override suspend fun acceptCounter(offerId: OfferId, requesterId: Long): OfferResult =
+        retryOnConflict(isConflict = { it is OfferResult.Conflict }) {
+            attemptAcceptCounter(offerId, requesterId)
+        }
 
+    private suspend fun attemptAcceptCounter(offerId: OfferId, requesterId: Long): OfferResult {
+        val offer = offerRepo.findById(offerId) ?: return OfferResult.OfferNotFound(offerId)
         val buyer = clubRepo.findById(offer.buyerClubId) ?: return OfferResult.ClubNotFound(offer.buyerClubId)
-        when (val blocker = offerBlocker(buyer, seller, offer.playerId, offer.amount)) {
+        if (buyer.ownerId != requesterId) return OfferResult.NotOwner
+        val accepted = offer.acceptCounter() ?: return closed(offer)
+        roundInProgress()?.let { return it }
+        val seller = clubRepo.findById(offer.sellerClubId) ?: return OfferResult.ClubNotFound(offer.sellerClubId)
+        return closeDeal(offer, accepted, seller)
+    }
+
+    /**
+     * Guarda da rodada (issue #63): durante a simulação o jogador não troca de
+     * clube. É uma checagem de leitura, não um lock — se a rodada começar
+     * entre ela e o commit, o lock otimista dos clubes ainda impede que a
+     * finalização da rodada e a transferência se pisem (a rodada relê e
+     * reaplica, issue #89); o que a guarda evita é o caso comum, o técnico
+     * agindo com a rodada já rolando na tela dele.
+     */
+    private suspend fun roundInProgress(): OfferResult.RoundInProgress? =
+        leagueRepo.findLatest()
+            ?.takeIf { it.status == RoundStatus.InProgress }
+            ?.let { OfferResult.RoundInProgress(it.matchday) }
+
+    /**
+     * Fecha o acordo [accepted] (a proposta [offer] já no estado `Accepted`,
+     * com o valor final em `amount`) e faz a transferência numa transação só.
+     * Revalida TUDO, porque entre a proposta e o acordo o caixa do comprador e
+     * os elencos podem ter mudado. O valor que vale é o de [accepted]: numa
+     * contraproposta aceita, é o pedido pela IA, não o oferecido.
+     */
+    private suspend fun closeDeal(offer: TransferOffer, accepted: TransferOffer, seller: Club): OfferResult {
+        val buyer = clubRepo.findById(offer.buyerClubId) ?: return OfferResult.ClubNotFound(offer.buyerClubId)
+        val amount = accepted.amount
+        when (val blocker = offerBlocker(buyer, seller, offer.playerId, amount)) {
             null -> Unit
             // O jogador saiu do elenco do vendedor desde a proposta (venda ao
             // mercado, aposentadoria): nenhum aceite futuro daria certo, então
@@ -138,10 +204,10 @@ class TransferOfferService(
             // fadado a falhar (revisão do PR #94).
             is OfferResult.PlayerNotAvailable -> return expireOrphan(offer)
             // Os demais podem mudar (caixa do comprador, elenco do vendedor):
-            // a proposta segue pendente e o vendedor pode tentar de novo.
+            // a proposta segue aberta e quem decide pode tentar de novo.
             else -> return blocker
         }
-        // Janela e limite de registros (issue #137). A proposta segue pendente:
+        // Janela e limite de registros (issue #137). A proposta segue aberta:
         // a virada do encaixe é quem a expira quando a janela fecha.
         windows.registrationBlocker(buyer, seller.country.code, offer.playerId)
             ?.let { return it.toOfferRejection(offer.playerId) }
@@ -153,11 +219,11 @@ class TransferOfferService(
         val selling = seller.squad.first { it.id == offer.playerId }
         val player = offer.terms
             ?.let { leagueRepo.signAccepted(selling, buyer, it, leagueRepo.today()) }
-            ?: selling.transferredTo(buyer, today = latest?.matchday?.date ?: selling.contract?.start)
+            ?: selling.transferredTo(buyer, today = leagueRepo.findLatest()?.matchday?.date ?: selling.contract?.start)
 
         // Quem disputava o mesmo jogador expira junto, na mesma transação.
         // `mapNotNull`: a transição devolve `null` para quem já não estava
-        // pendente — e esse não precisa mudar.
+        // aberta — e essa não precisa mudar.
         val rivals = offerRepo.findPendingForPlayer(offer.playerId)
             .filter { it.id != offer.id }
             .mapNotNull { it.expire(ExpiryReason.PLAYER_TRANSFERRED) }
@@ -165,11 +231,11 @@ class TransferOfferService(
         val completion = offerRepo.completeTransfer(
             accepted = accepted,
             seller = seller.copy(
-                cash = seller.cash + offer.amount,
+                cash = seller.cash + amount,
                 squad = seller.squad.filterNot { it.id == player.id },
             ),
             buyer = buyer.copy(
-                cash = buyer.cash - offer.amount,
+                cash = buyer.cash - amount,
                 squad = buyer.squad + player,
             ),
             rivals = rivals,
@@ -180,10 +246,76 @@ class TransferOfferService(
                 OfferResult.Success(accepted)
             }
             // Recusada/retirada/expirada entre a leitura e o commit: relê para
-            // contar ao vendedor o que de fato aconteceu com ela.
-            TransferCompletion.OfferNoLongerPending -> current(offerId)
+            // contar o que de fato aconteceu com ela.
+            TransferCompletion.OfferNoLongerPending -> current(offer.id)
             is TransferCompletion.Conflict -> OfferResult.Conflict(completion.clubId)
         }
+    }
+
+    // ─── Vendedor da IA (issue #140) ─────────────────────────────────────
+
+    /**
+     * Cada proposta ainda sem resposta a um clube da IA recebe a decisão dele.
+     * Só [OfferStatus.Pending]: a contraproposta já respondida espera o
+     * comprador. Uma falha numa proposta não impede as outras (cada uma grava
+     * sozinha, condicional ao status), e o `PlayRoundService` roda isto como
+     * efeito secundário: no pior caso, a decisão sai na virada seguinte.
+     */
+    override suspend fun decide(matchday: Matchday) {
+        val waiting = offerRepo.findPending().filter { it.isPending }
+        if (waiting.isEmpty()) return
+        val catalog = catalogRepo.findAll()
+        val today = leagueRepo.today()
+        for (offer in waiting) {
+            val seller = clubRepo.findById(offer.sellerClubId) ?: continue
+            if (seller.ownerId == null) decideAsAi(offer, seller, catalog, today, matchday)
+        }
+    }
+
+    private suspend fun decideAsAi(
+        offer: TransferOffer,
+        seller: Club,
+        catalog: List<GameCompetition>,
+        today: LocalDate,
+        matchday: Matchday,
+    ) {
+        val player = seller.squad.firstOrNull { it.id == offer.playerId } ?: run {
+            expireOrphan(offer)
+            return
+        }
+        val decision = aiSellerDecision(
+            seller = seller,
+            player = player,
+            amount = offer.amount,
+            value = squadMarketValue(player, seller, catalog, today),
+            releaseClause = releaseClauseOf(player, seller, catalog.leagueStrengthOf(seller)),
+            rng = Random(aiDecisionSeed(offer.id, matchday)),
+        )
+        // `when` sobre o `sealed AiDecision`, exaustivo e sem `else`.
+        when (decision) {
+            AiDecision.Accept -> acceptAsAi(offer.id)
+            is AiDecision.Counter -> offer.counter(decision.amount)?.let { offerRepo.saveIfPending(it) }
+            AiDecision.Reject -> offer.reject()?.let { offerRepo.saveIfPending(it) }
+        }
+    }
+
+    /**
+     * O clube da IA aceitou: fecha o acordo com o mesmo retry do aceite
+     * humano. Se o acordo esbarrar numa regra (o comprador ficou sem caixa,
+     * encheu o elenco, a janela fechou), a IA não espera: recusa. Conflito que
+     * sobreviveu ao retry deixa a proposta pendente para a virada seguinte.
+     */
+    private suspend fun acceptAsAi(offerId: OfferId) {
+        val result = retryOnConflict(isConflict = { it is OfferResult.Conflict }) {
+            val offer = offerRepo.findById(offerId) ?: return@retryOnConflict OfferResult.OfferNotFound(offerId)
+            val seller = clubRepo.findById(offer.sellerClubId)
+                ?: return@retryOnConflict OfferResult.ClubNotFound(offer.sellerClubId)
+            val accepted = offer.accept() ?: return@retryOnConflict closed(offer)
+            closeDeal(offer, accepted, seller)
+        }
+        val blockedByRule = result is OfferResult.Rejection &&
+            result !is OfferResult.Conflict && result !is OfferResult.OfferExpired && result !is OfferResult.OfferNotPending
+        if (blockedByRule) offerRepo.findById(offerId)?.reject()?.let { offerRepo.saveIfPending(it) }
     }
 
     override suspend fun reject(offerId: OfferId, requesterId: Long): OfferResult =
@@ -229,12 +361,20 @@ class TransferOfferService(
      */
     private fun closed(offer: TransferOffer): OfferResult.Rejection = when (val status = offer.status) {
         is OfferStatus.Expired -> OfferResult.OfferExpired(offer.id, status.reason)
-        OfferStatus.Pending, OfferStatus.Accepted, OfferStatus.Rejected, OfferStatus.Withdrawn ->
-            OfferResult.OfferNotPending(offer.id, status)
+        OfferStatus.Pending, is OfferStatus.Countered, OfferStatus.Accepted, OfferStatus.Rejected,
+        OfferStatus.Withdrawn -> OfferResult.OfferNotPending(offer.id, status)
     }
 
     private companion object {
         /** Id de proposta ainda não gravada — o repositório gera o real. */
         val NEW_OFFER = OfferId(0)
+
+        /**
+         * Seed da decisão da IA: a proposta e o encaixe que acabou. `String.hashCode`
+         * é definido pela especificação da JVM, então a seed é estável entre
+         * execuções — a mesma virada decide sempre igual.
+         */
+        fun aiDecisionSeed(offerId: OfferId, matchday: Matchday): Long =
+            offerId.value * 1_000_003L + matchday.key.hashCode()
     }
 }

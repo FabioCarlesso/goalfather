@@ -15,9 +15,11 @@ import jakarta.persistence.Table
  * colunas de texto (o banco não tem soma de tipos); o mapper reconstrói o
  * `sealed`, como o `injuredForRounds` do jogador vira `Availability`.
  *
- * Sem `@Version`: toda transição é um UPDATE condicional ao status `PENDING`
- * (ver `TransferOfferJpaRepository.saveIfPending`), e como os demais estados
- * são terminais, o status JÁ é a versão que importa.
+ * Sem `@Version`: toda transição é um UPDATE condicional ao status ainda
+ * aberto — `PENDING` ou `COUNTERED` (ver `TransferOfferJpaRepository.saveIfPending`)
+ * —, e como os demais estados são terminais, o status JÁ é a versão que importa.
+ * O valor da contraproposta (issue #140) vai em `counter_amount`, preenchido só
+ * em `COUNTERED`, como o `expiry_reason` em `EXPIRED`.
  */
 @Entity
 @Table(name = "transfer_offers")
@@ -67,9 +69,22 @@ class TransferOfferEntity(
 
     @Column(name = "contract_release_clause")
     var contractReleaseClause: Long? = null,
+
+    // Valor pedido pelo clube da IA (issue #140, V28). Só em COUNTERED.
+    @Column(name = "counter_amount")
+    var counterAmount: Long? = null,
 ) {
     companion object {
-        /** Único status com saída — a condição de todo UPDATE de transição. */
+        /** Aguardando o vendedor. */
         const val PENDING: String = "PENDING"
+
+        /** Aguardando o comprador responder à contraproposta (issue #140). */
+        const val COUNTERED: String = "COUNTERED"
+
+        /**
+         * Os dois status com saída, como texto de JPQL — a condição de todo
+         * UPDATE de transição e das leituras de "propostas vivas".
+         */
+        const val OPEN_STATUSES: String = "('$PENDING', '$COUNTERED')"
     }
 }

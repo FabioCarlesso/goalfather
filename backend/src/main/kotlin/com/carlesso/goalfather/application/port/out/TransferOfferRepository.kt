@@ -9,9 +9,11 @@ import com.carlesso.goalfather.domain.model.TransferOffer
 /**
  * Port de saída das propostas de transferência entre técnicos (issue #63).
  *
- * Toda gravação de proposta existente é CONDICIONAL a ela ainda estar
- * `Pending` — o compare-and-set da máquina de estados. Como todo estado além
- * de `Pending` é terminal, "ainda pendente" é a única versão que importa: duas
+ * Toda gravação de proposta existente é CONDICIONAL a ela ainda estar aberta
+ * — `Pending` ou, desde a issue #140, `Countered` —, o compare-and-set da
+ * máquina de estados. "Pendente" nos nomes abaixo quer dizer isso: viva, à
+ * espera de alguém. Como todo outro estado é terminal, "ainda aberta" é a
+ * única versão que importa: duas
  * escritas que partiram da mesma leitura (aceite × recusa, aceite × prazo
  * vencendo na virada da rodada) não podem ambas valer, e a segunda recebe
  * `false` em vez de sobrescrever a primeira.

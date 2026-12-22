@@ -48,8 +48,12 @@ function useOfferResultHandler(clubId: number) {
     if (result.type === 'Success') {
       toast.success(successMessage(result.offer))
       // Aceite mexe em caixa e elenco; os demais comandos só na proposta —
-      // recarregar o clube sempre é barato e evita um caso esquecido.
+      // recarregar o clube sempre é barato e evita um caso esquecido. O outro
+      // lado também: a multa paga (issue #140) tira o jogador da página do
+      // vendedor que o técnico está vendo.
       qc.invalidateQueries({ queryKey: clubKey(clubId) })
+      const other = result.offer.buyerClubId === clubId ? result.offer.sellerClubId : result.offer.buyerClubId
+      qc.invalidateQueries({ queryKey: clubKey(other) })
     } else if (result.type === 'PlayerRefused') {
       // A recusa do jogador (issue #138) aparece no formulário da proposta,
       // com o pedido dele — um toast repetiria o texto.
@@ -61,31 +65,44 @@ function useOfferResultHandler(clubId: number) {
   }
 }
 
-/** Fazer proposta por um jogador de outro técnico. */
+/**
+ * Fazer proposta por um jogador de outro clube — de outro técnico ou da IA.
+ * Com a multa paga (issue #140), o backend devolve a proposta já `Accepted`:
+ * o jogador foi contratado na hora.
+ */
 export function useCreateOffer(myClubId: number) {
   const handle = useOfferResultHandler(myClubId)
   return useMutation({
     mutationFn: (body: CreateOfferRequest) => api.post<TransferOfferResult>('/api/offers', body),
-    onSuccess: (result) => handle(result, 'buyer', (offer) => `Proposta enviada por ${offer.playerName}!`),
+    onSuccess: (result) => handle(result, 'buyer', (offer) =>
+      offer.status.type === 'Accepted'
+        ? `Multa paga: ${offer.playerName} é do seu clube!`
+        : `Proposta enviada por ${offer.playerName}!`),
   })
 }
 
-export type OfferAction = 'accept' | 'reject' | 'withdraw'
+/** Cada comando é o último segmento da rota: `/api/offers/{id}/{action}`. */
+export type OfferAction = 'accept' | 'reject' | 'withdraw' | 'accept-counter'
 
-/** Quem dispara cada comando — o vendedor aceita/recusa, o comprador retira. */
+/**
+ * Quem dispara cada comando — o vendedor aceita/recusa; o comprador retira ou
+ * aceita a contraproposta do clube da IA (issue #140).
+ */
 const ACTION_ROLE: Record<OfferAction, OfferRole> = {
-  accept:   'seller',
-  reject:   'seller',
-  withdraw: 'buyer',
+  accept:           'seller',
+  reject:           'seller',
+  withdraw:         'buyer',
+  'accept-counter': 'buyer',
 }
 
 const ACTION_DONE: Record<OfferAction, (offer: TransferOffer) => string> = {
-  accept:   (o) => `${o.playerName} vendido para o ${o.buyerClubName}!`,
-  reject:   (o) => `Proposta do ${o.buyerClubName} recusada.`,
-  withdraw: (o) => `Proposta por ${o.playerName} retirada.`,
+  accept:           (o) => `${o.playerName} vendido para o ${o.buyerClubName}!`,
+  reject:           (o) => `Proposta do ${o.buyerClubName} recusada.`,
+  withdraw:         (o) => `Proposta por ${o.playerName} retirada.`,
+  'accept-counter': (o) => `${o.playerName} contratado do ${o.sellerClubName}!`,
 }
 
-/** Aceitar/recusar (vendedor) ou retirar (comprador) uma proposta. */
+/** Aceitar/recusar (vendedor), retirar ou aceitar a contraproposta (comprador). */
 export function useOfferAction(myClubId: number) {
   const handle = useOfferResultHandler(myClubId)
   return useMutation({

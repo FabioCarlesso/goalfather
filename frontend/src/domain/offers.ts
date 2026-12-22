@@ -1,5 +1,6 @@
-// Apresentação das propostas entre técnicos (issue #63). Só rótulos e
-// filtros de exibição — as regras (prazo, elenco mínimo, caixa) são do backend.
+// Apresentação das propostas de transferência (issue #63; clubes da IA desde a
+// #140). Só rótulos e filtros de exibição — as regras (prazo, elenco mínimo,
+// caixa, decisão da IA) são do backend.
 
 import type { ExpiryReason, OfferStatus, TransferOffer } from './types'
 
@@ -7,6 +8,7 @@ import type { ExpiryReason, OfferStatus, TransferOffer } from './types'
 export function offerStatusLabel(status: OfferStatus): string {
   switch (status.type) {
     case 'Pending':   return 'Pendente'
+    case 'Countered': return 'Contraproposta'
     case 'Accepted':  return 'Aceita'
     case 'Rejected':  return 'Recusada'
     case 'Withdrawn': return 'Retirada'
@@ -24,6 +26,13 @@ export function expiryReasonLabel(reason: ExpiryReason): string {
 }
 
 export const isPendingOffer = (offer: TransferOffer): boolean => offer.status.type === 'Pending'
+
+/**
+ * Negociação viva (issue #140): esperando o vendedor (`Pending`) ou o comprador
+ * responder à contraproposta do clube da IA (`Countered`).
+ */
+export const isOpenOffer = (offer: TransferOffer): boolean =>
+  offer.status.type === 'Pending' || offer.status.type === 'Countered'
 
 /** Propostas que o clube RECEBEU (ele é o vendedor). */
 export const receivedOffers = (offers: TransferOffer[], clubId: number): TransferOffer[] =>

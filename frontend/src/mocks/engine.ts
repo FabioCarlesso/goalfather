@@ -224,6 +224,57 @@ export const salePayoutOf = (squadValue: number): number => Math.trunc((squadVal
 export const marketListingPriceOf = (referenceValue: number): number =>
   Math.trunc((referenceValue * MARKET_LISTING_PERCENT) / 100)
 
+// ─── Vendedor da IA — espelham domain/rules/AiSellerRules.kt (issue #140) ───
+// Simplificações do mock: o "titular" é um dos 11 de maior overall (o backend
+// usa a ordem da formação), e a faixa negociável (90–100% do pedido) sempre
+// vira contraproposta, sem sorteio. O preço pedido e a multa seguem a regra.
+export const STARTER_PREMIUM = 1.3
+export const STAR_PREMIUM = 1.25
+export const CASH_NEED_DISCOUNT = 0.85
+export const COUNTER_RATIO = 0.65
+export const DEFAULT_RELEASE_CLAUSE_MULTIPLIER = 3
+const PRICE_ROUNDING_CENTS = 100_00
+const MIN_OFFER = 200_00
+
+const roundedUp = (cents: number): number =>
+  Math.ceil(cents / PRICE_ROUNDING_CENTS - 1e-6) * PRICE_ROUNDING_CENTS
+
+const depthFactorOf = (othersInPosition: number): number =>
+  othersInPosition <= 0 ? 1.5 : othersInPosition === 1 ? 1.2 : othersInPosition >= 4 ? 0.9 : 1
+
+export type AiDecision = { type: 'Accept' } | { type: 'Counter'; amount: number } | { type: 'Reject' }
+
+/** Espelha `aiAskingPrice`: o valor ajustado pelo peso do jogador no elenco. */
+export function aiAskingPriceOf(seller: { cash: number; squad: Player[] }, player: Player, value: number): number {
+  const starters = [...seller.squad].sort((a, b) => b.overall - a.overall || a.id - b.id).slice(0, 11)
+  const others = seller.squad.filter((p) => p.position === player.position && p.id !== player.id).length
+  const payroll = seller.squad.reduce((total, p) => total + p.salary, 0)
+  const factor = (starters.some((p) => p.id === player.id) ? STARTER_PREMIUM : 1) *
+    (player.star ? STAR_PREMIUM : 1) *
+    depthFactorOf(others) *
+    (payroll > 0 && seller.cash < payroll * 2 ? CASH_NEED_DISCOUNT : 1)
+  return Math.max(MIN_OFFER, roundedUp(value * factor))
+}
+
+/** Espelha `aiSellerDecision` (sem o sorteio da faixa negociável). */
+export function aiSellerDecisionOf(asking: number, amount: number, releaseClause: number | undefined): AiDecision {
+  if (releaseClause !== undefined && amount >= releaseClause) return { type: 'Accept' }
+  const ratio = amount / asking
+  if (ratio >= 1) return { type: 'Accept' }
+  if (ratio >= COUNTER_RATIO) return { type: 'Counter', amount: asking }
+  return { type: 'Reject' }
+}
+
+/**
+ * Espelha `releaseClauseOf`: a multa do contrato ou, num clube da IA, a padrão
+ * (3× o valor na liga do clube). Técnico humano sem multa: nenhuma.
+ */
+export function releaseClauseOf(player: Player, sellerIsAi: boolean, leagueStrength: number): number | undefined {
+  if (!player.contract) return undefined
+  if (player.contract.releaseClause) return player.contract.releaseClause
+  return sellerIsAi ? roundedUp(marketValueOf(player, leagueStrength) * DEFAULT_RELEASE_CLAUSE_MULTIPLIER) : undefined
+}
+
 /**
  * Gera o fluxo de eventos da partida.
  * KickOff → eventos minuto a minuto → FullTime.

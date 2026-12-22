@@ -70,9 +70,18 @@ class TransferOfferRulesTest {
     }
 
     @Test
-    fun `clube da IA nao negocia`() {
+    fun `clube da IA negocia desde a issue 140`() {
         val ai = seller.copy(ownerId = null)
-        assertEquals(OfferResult.SellerNotHuman(ClubId(2)), offerBlocker(buyer, ai, target, 500_000_00.cents))
+        assertNull(offerBlocker(buyer, ai, target, 500_000_00.cents))
+    }
+
+    @Test
+    fun `clube da IA tambem nao vende para ficar com elenco invalido`() {
+        val thinAi = seller.copy(ownerId = null, squad = seller.squad.take(11))
+        assertEquals(
+            OfferResult.SellerSquadInvalid(SquadViolation.TOO_FEW_PLAYERS, MIN_SQUAD_SIZE),
+            offerBlocker(buyer, thinAi, target, 500_000_00.cents),
+        )
     }
 
     @Test

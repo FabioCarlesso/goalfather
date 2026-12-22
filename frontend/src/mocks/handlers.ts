@@ -61,6 +61,9 @@ import {
   contractFor,
   isInFinalSeason,
   marketValueOf,
+  aiAskingPriceOf,
+  aiSellerDecisionOf,
+  releaseClauseOf,
   releasedPlayer,
   playerResponseOf,
   renewalCooldownOf,
@@ -75,7 +78,7 @@ import { matchdaySerial } from './calendar'
 import { mockClubCallUps, mockNationalTeams } from './nationalTeams'
 import { boardStatusOf, forNewManager } from './board'
 import { worldNavigationHandlers } from './worldNavigation'
-import { advanceOffer, closedOfferResult, offerBlocker, OFFER_DEADLINE_SLOTS } from './offers'
+import { advanceOffer, closedOfferResult, isOpen, offerBlocker, OFFER_DEADLINE_SLOTS } from './offers'
 import { registrationBlocker, windowBlocker, windowStatus } from './transferWindows'
 import type {
   TransferResult,
@@ -175,14 +178,25 @@ const toClubResponse = (club: StoredClub): Club => ({
     ...p,
     foreign: isForeignAt(p, club.country.code),
     marketValue: marketValueOf(p, leagueOf(club.id).strength),
+    // A multa que VALE no clube (issue #140): a do contrato ou a padrão da IA.
     ...(p.contract
-      ? { contract: { ...p.contract, finalSeason: isInFinalSeason(p.contract, state.currentRound.matchday.date) } }
+      ? {
+          contract: {
+            ...p.contract,
+            finalSeason: isInFinalSeason(p.contract, state.currentRound.matchday.date),
+            ...withClause(releaseClauseOf(p, club.ownerId == null, leagueOf(club.id).strength)),
+          },
+        }
       : {}),
   })),
   foreignPlayerLimit: NATIONAL_FOREIGN_PLAYER_LIMIT,
   // Efetiva = a do próximo jogo de LIGA, como no backend.
   ...effectiveLineupOf(club.squad, club.lineup, lineupRulesOf(club, leagueOf(club.id).id)),
 })
+
+/** `releaseClause` só quando há multa: o campo é opcional no contrato. */
+const withClause = (clause: number | undefined): { releaseClause?: number } =>
+  clause === undefined ? {} : { releaseClause: clause }
 
 /** Regras do apito inicial num jogo de [competitionId] (issue #130). */
 const lineupRulesOf = (club: StoredClub, competitionId: string): LineupRules<Player> => ({
@@ -293,6 +307,9 @@ async function resolveOffer(
   request: Request,
   side: (offer: TransferOffer) => number,
   status: TransferOffer['status'],
+  // A retirada vale também diante da contraproposta (issue #140); a recusa,
+  // só da pendente — espelha `fromPending`/`whileOpen` do domínio.
+  allowed: (offer: TransferOffer) => boolean = (o) => o.status.type === 'Pending',
 ) {
   await delay(SIMULATED_LATENCY_MS)
   const offer = state.offers.find((o) => o.id === Number(params.id))
@@ -300,10 +317,93 @@ async function resolveOffer(
   if (loadClub(side(offer))?.ownerId !== requesterOf(request)) {
     return HttpResponse.json(forbidden(), { status: 403 })
   }
-  if (offer.status.type !== 'Pending') return HttpResponse.json(closedOfferResult(offer) satisfies TransferOfferResult)
+  if (!allowed(offer)) return HttpResponse.json(closedOfferResult(offer) satisfies TransferOfferResult)
   const next: TransferOffer = { ...offer, status }
   replaceOffer(next)
   return HttpResponse.json({ type: 'Success', offer: next } satisfies TransferOfferResult)
+}
+
+/**
+ * Fecha o acordo [offer] pelo valor [amount] — espelha `TransferOfferService.closeDeal`:
+ * revalida as regras, move jogador e dinheiro e expira as rivais. É o caminho
+ * de toda transferência por proposta: aceite do vendedor, contraproposta
+ * aceita, multa paga e decisão da IA na virada (issue #140).
+ */
+function closeDeal(offer: TransferOffer, amount: number): TransferOfferResult {
+  const seller = loadClub(offer.sellerClubId)
+  const buyer = loadClub(offer.buyerClubId)
+  if (!seller || !buyer) return { type: 'PlayerNotAvailable', playerId: offer.playerId }
+  const blocker = offerBlocker(buyer, seller, offer.playerId, amount)
+  // Jogador que já saiu do vendedor: a proposta expira na hora (revisão do PR #94).
+  if (blocker?.type === 'PlayerNotAvailable') {
+    const expired: TransferOffer = { ...offer, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } }
+    replaceOffer(expired)
+    return closedOfferResult(expired)
+  }
+  if (blocker) return blocker
+  const windowBlock = registrationBlocker(buyer.country, seller.country.code, today(), offer.playerId, registrationsOf(offer.playerId))
+  if (windowBlock) return windowBlock
+
+  // Assina os termos que o jogador aceitou na proposta (issue #138).
+  const selling = seller.squad.find((p) => p.id === offer.playerId)!
+  const player = offer.contract ? signedWith(selling, buyer, offer.contract) : selling
+  state.clubs[seller.id] = {
+    ...seller,
+    cash: seller.cash + amount,
+    squad: seller.squad.filter((p) => p.id !== player.id),
+  }
+  state.clubs[buyer.id] = { ...buyer, cash: buyer.cash - amount, squad: [...buyer.squad, player] }
+  recordRegistration(player.id)
+
+  const accepted: TransferOffer = { ...offer, amount, status: { type: 'Accepted' } }
+  state.offers = state.offers.map((o) => {
+    if (o.id === offer.id) return accepted
+    if (o.playerId === offer.playerId && isOpen(o)) {
+      return { ...o, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } }
+    }
+    return o
+  })
+  return { type: 'Success', offer: accepted }
+}
+
+const roundInProgress = (): TransferOfferResult | null =>
+  state.currentRound.status === 'InProgress'
+    ? { type: 'RoundInProgress', matchday: state.currentRound.matchday.key }
+    : null
+
+/**
+ * O clube da IA responde às propostas pendentes na virada do encaixe (issue
+ * #140) — espelha `TransferOfferService.decide`. Aceite que esbarra numa
+ * regra (comprador sem caixa, janela fechada) vira recusa.
+ */
+function decideAiOffers(): void {
+  for (const offer of state.offers.filter((o) => o.status.type === 'Pending')) {
+    const seller = state.clubs[offer.sellerClubId]
+    if (!seller || seller.ownerId != null) continue
+    const player = seller.squad.find((p) => p.id === offer.playerId)
+    if (!player) {
+      replaceOffer({ ...offer, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } })
+      continue
+    }
+    const strength = leagueOf(seller.id).strength
+    const asking = aiAskingPriceOf(seller, player, marketValueOf(player, strength))
+    const decision = aiSellerDecisionOf(asking, offer.amount, releaseClauseOf(player, true, strength))
+    switch (decision.type) {
+      case 'Accept': {
+        const result = closeDeal(offer, offer.amount)
+        if (result.type !== 'Success' && result.type !== 'OfferExpired') {
+          replaceOffer({ ...offer, status: { type: 'Rejected' } })
+        }
+        break
+      }
+      case 'Counter':
+        replaceOffer({ ...offer, status: { type: 'Countered', amount: decision.amount }, slotsLeft: OFFER_DEADLINE_SLOTS })
+        break
+      case 'Reject':
+        replaceOffer({ ...offer, status: { type: 'Rejected' } })
+        break
+    }
+  }
 }
 
 // --- #137 Janelas de transferência ---
@@ -823,7 +923,7 @@ export const handlers = [
     if (windowBlock) return HttpResponse.json(windowBlock satisfies TransferOfferResult)
     // Uma pendente por comprador × jogador (revisão do PR #94).
     const duplicate = state.offers.find((o) =>
-      o.buyerClubId === buyer.id && o.playerId === body.playerId && o.status.type === 'Pending')
+      o.buyerClubId === buyer.id && o.playerId === body.playerId && isOpen(o))
     if (duplicate) {
       return HttpResponse.json({ type: 'OfferAlreadyPending', offerId: duplicate.id } satisfies TransferOfferResult)
     }
@@ -832,6 +932,11 @@ export const handlers = [
     // Termos pessoais (issue #138): o jogador responde já na criação.
     const refusal = playerResponseOf(player, body.contract, statureOf(buyer), statureOf(seller))
     if (refusal) return HttpResponse.json(refused(player.id, refusal) satisfies TransferOfferResult)
+    // Multa paga (issue #140): o clube não decide, e o acordo fecha agora.
+    const clause = releaseClauseOf(player, seller.ownerId == null, leagueOf(seller.id).strength)
+    const paysClause = clause !== undefined && body.amount >= clause
+    const busy = paysClause ? roundInProgress() : null
+    if (busy) return HttpResponse.json(busy)
     const offer: TransferOffer = {
       id: state.nextOfferId++,
       buyerClubId: buyer.id,
@@ -846,6 +951,7 @@ export const handlers = [
       contract: body.contract,
     }
     state.offers = [offer, ...state.offers]
+    if (paysClause) return HttpResponse.json(closeDeal(offer, offer.amount))
     return HttpResponse.json({ type: 'Success', offer } satisfies TransferOfferResult)
   }),
 
@@ -862,42 +968,24 @@ export const handlers = [
     if (!seller || !buyer) return HttpResponse.json(notFound('Clube não encontrado'), { status: 404 })
     if (seller.ownerId !== requesterOf(request)) return HttpResponse.json(forbidden(), { status: 403 })
     if (offer.status.type !== 'Pending') return HttpResponse.json(closedOfferResult(offer) satisfies TransferOfferResult)
-    if (state.currentRound.status === 'InProgress') {
-      return HttpResponse.json(
-        { type: 'RoundInProgress', matchday: state.currentRound.matchday.key } satisfies TransferOfferResult,
-      )
-    }
-    const blocker = offerBlocker(buyer, seller, offer.playerId, offer.amount)
-    // Jogador que já saiu do vendedor: a proposta expira na hora (revisão do PR #94).
-    if (blocker?.type === 'PlayerNotAvailable') {
-      const expired: TransferOffer = { ...offer, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } }
-      replaceOffer(expired)
-      return HttpResponse.json(closedOfferResult(expired) satisfies TransferOfferResult)
-    }
-    if (blocker) return HttpResponse.json(blocker satisfies TransferOfferResult)
-    const windowBlock = registrationBlocker(buyer.country, seller.country.code, today(), offer.playerId, registrationsOf(offer.playerId))
-    if (windowBlock) return HttpResponse.json(windowBlock satisfies TransferOfferResult)
+    const busy = roundInProgress()
+    if (busy) return HttpResponse.json(busy)
+    return HttpResponse.json(closeDeal(offer, offer.amount))
+  }),
 
-    // Assina os termos que o jogador aceitou na proposta (issue #138).
-    const selling = seller.squad.find((p) => p.id === offer.playerId)!
-    const player = offer.contract ? signedWith(selling, buyer, offer.contract) : selling
-    state.clubs[seller.id] = {
-      ...seller,
-      cash: seller.cash + offer.amount,
-      squad: seller.squad.filter((p) => p.id !== player.id),
+  // ─── acceptCounterOffer (issue #140) ──────────────────────────────────
+  // O comprador aceita o valor pedido pelo clube da IA.
+  http.post('/api/offers/:id/accept-counter', async ({ params, request }) => {
+    await delay(SIMULATED_LATENCY_MS)
+    const offer = state.offers.find((o) => o.id === Number(params.id))
+    if (!offer) return HttpResponse.json(offerNotFound(Number(params.id)), { status: 404 })
+    if (loadClub(offer.buyerClubId)?.ownerId !== requesterOf(request)) {
+      return HttpResponse.json(forbidden(), { status: 403 })
     }
-    state.clubs[buyer.id] = { ...buyer, cash: buyer.cash - offer.amount, squad: [...buyer.squad, player] }
-    recordRegistration(player.id)
-
-    const accepted: TransferOffer = { ...offer, status: { type: 'Accepted' } }
-    state.offers = state.offers.map((o) => {
-      if (o.id === offer.id) return accepted
-      if (o.playerId === offer.playerId && o.status.type === 'Pending') {
-        return { ...o, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } }
-      }
-      return o
-    })
-    return HttpResponse.json({ type: 'Success', offer: accepted } satisfies TransferOfferResult)
+    if (offer.status.type !== 'Countered') return HttpResponse.json(closedOfferResult(offer) satisfies TransferOfferResult)
+    const busy = roundInProgress()
+    if (busy) return HttpResponse.json(busy)
+    return HttpResponse.json(closeDeal(offer, offer.status.amount))
   }),
 
   // ─── rejectOffer / withdrawOffer (issue #63) ──────────────────────────
@@ -905,7 +993,7 @@ export const handlers = [
     resolveOffer(params, request, (o) => o.sellerClubId, { type: 'Rejected' })),
 
   http.post('/api/offers/:id/withdraw', ({ params, request }) =>
-    resolveOffer(params, request, (o) => o.buyerClubId, { type: 'Withdrawn' })),
+    resolveOffer(params, request, (o) => o.buyerClubId, { type: 'Withdrawn' }, isOpen)),
 
   // ─── getStandings ─────────────────────────────────────────────────────
   http.get('/api/league/standings', async () => {
@@ -1374,10 +1462,12 @@ export const handlers = [
       state.offers = state.offers.map((o) => {
         const buyer = state.clubs[o.buyerClubId]
         const seller = state.clubs[o.sellerClubId]
-        const closed = o.status.type === 'Pending' && buyer && seller &&
+        const closed = isOpen(o) && buyer && seller &&
           windowBlocker(buyer.country.code, seller.country.code, today()) != null
         return closed ? { ...o, status: { type: 'Expired', reason: 'WINDOW_CLOSED' } } : o
       })
+      // Clube da IA responde às propostas (issue #140), depois do prazo e da janela.
+      decideAiOffers()
 
       // Extrato de TODOS os clubes do mundo, como o backend — inclusive de
       // quem folgou ou já caiu na copa (review do PR #78).

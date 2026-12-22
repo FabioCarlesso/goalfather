@@ -51,6 +51,47 @@ class TransferOfferTest {
         }
     }
 
+    // ─── Contraproposta (issue #140) ────────────────────────────────────
+
+    private val counterAmount = 700_000_00.cents
+
+    @Test
+    fun `contraproposta sai so da pendente e recomeca o prazo do comprador`() {
+        val countered = offer(slotsLeft = 1).counter(counterAmount)
+        assertEquals(OfferStatus.Countered(counterAmount), countered?.status)
+        assertEquals(3, countered?.slotsLeft)
+        assertNull(offer(status = OfferStatus.Countered(counterAmount)).counter(800_000_00.cents))
+        for (status in terminals) assertNull(offer(status = status).counter(counterAmount), "counter a partir de $status")
+    }
+
+    @Test
+    fun `contraproposta tem de subir o valor`() {
+        assertThrows<IllegalArgumentException> { offer().counter(500_000_00.cents) }
+    }
+
+    @Test
+    fun `comprador aceita a contraproposta pelo valor pedido`() {
+        val accepted = offer(status = OfferStatus.Countered(counterAmount)).acceptCounter()
+        assertEquals(OfferStatus.Accepted, accepted?.status)
+        assertEquals(counterAmount, accepted?.amount)
+        // Sem contraproposta não há o que aceitar.
+        assertNull(offer().acceptCounter())
+        for (status in terminals) assertNull(offer(status = status).acceptCounter(), "acceptCounter a partir de $status")
+    }
+
+    @Test
+    fun `contraproposta e negociacao viva - retira, expira e anda no relogio, mas o vendedor nao responde de novo`() {
+        val countered = offer(status = OfferStatus.Countered(counterAmount))
+        assertEquals(true, countered.isOpen)
+        assertEquals(false, countered.isPending)
+        assertEquals(OfferStatus.Withdrawn, countered.withdraw()?.status)
+        assertEquals(OfferStatus.Expired(ExpiryReason.MANAGER_LEFT), countered.expire(ExpiryReason.MANAGER_LEFT)?.status)
+        assertEquals(2, countered.afterSlot().slotsLeft)
+        assertEquals(OfferStatus.Expired(ExpiryReason.DEADLINE), offer(slotsLeft = 1, status = countered.status).afterSlot().status)
+        assertNull(countered.accept())
+        assertNull(countered.reject())
+    }
+
     @Test
     fun `cada rodada consome uma rodada do prazo`() {
         val after = offer(slotsLeft = 3).afterSlot()

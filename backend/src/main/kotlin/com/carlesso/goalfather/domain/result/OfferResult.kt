@@ -57,9 +57,6 @@ sealed interface OfferResult {
     /** O jogador não está (mais) no elenco do vendedor — ou é do próprio comprador. */
     data class PlayerNotAvailable(val playerId: PlayerId) : Rejection
 
-    /** Clube da IA não negocia: a proposta é entre técnicos humanos. */
-    data class SellerNotHuman(val clubId: ClubId) : Rejection
-
     /**
      * O comprador deixou de ter técnico humano (revisão do PR #94) — a proposta
      * foi do técnico demitido, e o clube da IA não paga por ela. Rede de

@@ -1,8 +1,8 @@
 import { expect, GENEROUS_CONTRACT, myClubId, offerContract, registerRival, test } from './helpers'
 import type { Page } from '@playwright/test'
 
-// Propostas entre técnicos humanos (issue #63). Roda contra MSW (`npm run e2e`)
-// e contra o backend Spring (`npm run e2e:real`).
+// Propostas entre técnicos humanos (issue #63) e a clubes da IA (issue #140).
+// Roda contra MSW (`npm run e2e`) e contra o backend Spring (`npm run e2e:real`).
 //
 // O segundo técnico (o "rival") age pela API, de dentro da página: o `fetch`
 // do `page.evaluate` passa pelo service worker do MSW no modo mock e pelo
@@ -93,7 +93,7 @@ test.describe('Offers flow', () => {
     await page.getByRole('navigation').getByRole('link', { name: 'Tabela' }).click()
     await page.getByRole('link', { name: rival!.clubName }).first().click()
     await expect(page.getByRole('heading', { name: rival!.clubName })).toBeVisible()
-    await expect(page.getByText('Técnico humano — aceita propostas')).toBeVisible()
+    await expect(page.getByText('Técnico humano — responde às propostas quando quiser')).toBeVisible()
 
     const outfield = page.getByRole('listitem').filter({ hasNotText: 'GK ·' })
     await outfield.first().getByRole('button', { name: 'Propor' }).click()
@@ -109,5 +109,61 @@ test.describe('Offers flow', () => {
     const panel = page.getByRole('region', { name: /Propostas/ })
     await panel.getByRole('button', { name: 'Retirar' }).click()
     await expect(panel.getByText('Retirada')).toBeVisible({ timeout: 10_000 })
+  })
+
+  test('pagar a multa de um jogador de clube da IA contrata na hora (issue 140)', async ({ page }) => {
+    // Na liga do técnico (a tabela que a página Tabela mostra), o jogador de
+    // linha de clube da IA com a menor multa que cabe no caixa — de preferência
+    // num elenco com sobra. No mock os elencos têm 11: aí a multa paga esbarra
+    // no elenco mínimo, e o teste confere que a IA não fica com elenco inválido.
+    const mine = await myClubId(page)
+    const pick = await page.evaluate(async (mine) => {
+      const auth = { Authorization: `Bearer ${localStorage.getItem('gf:token')}` }
+      type Squad = { id: number; name: string; position: string; contract?: { releaseClause?: number } }[]
+      type ClubView = { name: string; cash: number; ownerId?: number | null; squad: Squad }
+      const clubOf = async (id: number) => (await (await fetch(`/api/clubs/${id}`, { headers: auth })).json()) as ClubView
+      const tables = (await (await fetch('/api/league/standings', { headers: auth })).json()) as
+        { rows: { clubId: number }[] }[]
+      const league = tables.find((t) => t.rows.some((r) => r.clubId === mine))
+      const cash = (await clubOf(mine)).cash
+      let best: { club: string; player: string; clause: number; spare: boolean } | null = null
+      for (const row of league?.rows ?? []) {
+        if (row.clubId === mine) continue
+        const club = await clubOf(row.clubId)
+        if (club.ownerId != null) continue
+        const spare = club.squad.length > 11
+        for (const p of club.squad) {
+          const clause = p.contract?.releaseClause
+          if (p.position === 'GK' || clause == null || clause > cash) continue
+          const better = best == null || (spare && !best.spare) || (spare === best.spare && clause < best.clause)
+          if (better) best = { club: club.name, player: p.name, clause, spare }
+        }
+      }
+      return best
+    }, mine)
+    test.skip(pick == null, 'nenhuma multa de clube da IA cabe no caixa (estado já consumido em e2e:real)')
+
+    await page.getByRole('navigation').getByRole('link', { name: 'Tabela' }).click()
+    await page.getByRole('link', { name: pick!.club }).first().click()
+    await expect(page.getByRole('heading', { name: pick!.club })).toBeVisible()
+    await expect(page.getByText('Controlado pela IA — responde às propostas na virada do encaixe')).toBeVisible()
+
+    const target = page.getByRole('listitem').filter({ hasText: pick!.player })
+    await target.getByRole('button', { name: 'Propor' }).click()
+    await expect(page.getByText(/Cláusula de rescisão no/)).toBeVisible()
+    await page.getByRole('button', { name: 'Pagar a multa' }).click()
+    await expect(page.getByLabel('Valor da proposta (US$)')).toHaveValue(String(pick!.clause / 100))
+    await page.getByLabel(/Salário mensal/).fill('1000000')
+    await page.getByLabel('Duração').selectOption('2')
+    await page.getByRole('button', { name: 'Enviar proposta' }).click()
+
+    if (pick!.spare) {
+      await expect(page.getByText(/Multa paga: .* é do seu clube!/)).toBeVisible({ timeout: 10_000 })
+      // O jogador saiu do elenco do clube da IA.
+      await expect(page.getByRole('listitem').filter({ hasText: pick!.player })).toHaveCount(0)
+    } else {
+      await expect(page.getByText('O vendedor não pode ficar com menos de 11 jogadores.')).toBeVisible({ timeout: 10_000 })
+      await expect(page.getByRole('listitem').filter({ hasText: pick!.player })).toHaveCount(1)
+    }
   })
 })

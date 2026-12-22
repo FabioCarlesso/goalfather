@@ -1,12 +1,17 @@
 package com.carlesso.goalfather.adapter.`in`.web
 
 import com.carlesso.goalfather.adapter.`in`.web.dto.AuthResponse
+import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
 import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.Position
+import com.carlesso.goalfather.domain.model.Money
+import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.model.cents
+import com.carlesso.goalfather.domain.rules.aiAskingPrice
+import com.carlesso.goalfather.test.farMatchday
 import com.carlesso.goalfather.test.makePlayer
 import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.runBlocking
@@ -49,6 +54,7 @@ class OfferMvcTest {
     @Autowired private lateinit var json: Json
     @Autowired private lateinit var clubRepo: ClubRepository
     @Autowired private lateinit var meterRegistry: MeterRegistry
+    @Autowired private lateinit var aiSellers: AiSellerDesk
 
     /** Ver nota em [AuthSecurityMvcTest]: controllers suspend exigem asyncDispatch. */
     private fun MvcResult.await(): MockHttpServletResponse =
@@ -206,5 +212,64 @@ class OfferMvcTest {
         val missing = post("/api/offers/999999999/accept", seller.token)
         assertEquals(404, missing.status)
         assertEquals("OFFER_NOT_FOUND", missing.jsonBody().getValue("code").jsonPrimitive.content)
+    }
+
+    // ─── Vendedor da IA (issue #140) ────────────────────────────────────
+
+    /** Clube da IA (sem dono) com 12 jogadores, o 1º goleiro. */
+    private fun aiClub(clubId: Long): Long {
+        runBlocking {
+            val squad = (1L..12L).map { n ->
+                makePlayer(clubId * 100 + n, position = if (n == 1L) Position.GK else Position.MF, clubId = clubId)
+            }
+            assertIs<ClubSaveResult.Saved>(clubRepo.save(Club(ClubId(clubId), "Mvc IA $clubId", 0.cents, 10_000, squad)))
+        }
+        return clubId
+    }
+
+    /** O jogador [playerN] do elenco de [clubId] como a API o mostra. */
+    private fun squadPlayer(clubId: Long, playerN: Long, token: String): JsonObject =
+        get("/api/clubs/$clubId", token).jsonBody().getValue("squad").jsonArray
+            .map { it.jsonObject }
+            .first { it.getValue("id").jsonPrimitive.long == clubId * 100 + playerN }
+
+    @Test
+    fun `clube da IA mostra a multa padrao, e paga-la contrata na hora`() {
+        val ai = Manager(token = "", clubId = aiClub(971_041))
+        val buyer = manager(971_042)
+        val clause = squadPlayer(ai.clubId, 5, buyer.token)
+            .getValue("contract").jsonObject.getValue("releaseClause").jsonPrimitive.long
+
+        val response = post("/api/offers", buyer.token, createBody(buyer, ai, amount = clause)).jsonBody()
+
+        assertEquals("Success", response.type())
+        assertEquals("Accepted", response.getValue("offer").jsonObject.getValue("status").jsonObject.type())
+        val bought = get("/api/clubs/${buyer.clubId}", buyer.token).jsonBody().getValue("squad").jsonArray
+        assertEquals(true, bought.any { it.jsonObject.getValue("id").jsonPrimitive.long == ai.clubId * 100 + 5 })
+    }
+
+    @Test
+    fun `contraproposta da IA sai com o valor no status, e o comprador fecha pela rota accept-counter`() {
+        val ai = Manager(token = "", clubId = aiClub(971_051))
+        val buyer = manager(971_052)
+        val player = squadPlayer(ai.clubId, 5, buyer.token)
+        val asking = runBlocking {
+            val club = clubRepo.findById(ClubId(ai.clubId))!!
+            aiAskingPrice(club, club.squad.first { it.id == PlayerId(ai.clubId * 100 + 5) }, Money(player.getValue("marketValue").jsonPrimitive.long))
+        }
+        val offerId = post("/api/offers", buyer.token, createBody(buyer, ai, amount = asking.cents * 8 / 10)).jsonBody()
+            .getValue("offer").jsonObject.getValue("id").jsonPrimitive.long
+
+        runBlocking { aiSellers.decide(farMatchday(1)) }
+
+        val listed = json.parseToJsonElement(get("/api/clubs/${buyer.clubId}/offers", buyer.token).contentAsString).jsonArray
+            .map { it.jsonObject }.first { it.getValue("id").jsonPrimitive.long == offerId }
+        val status = listed.getValue("status").jsonObject
+        assertEquals("Countered", status.type())
+        assertEquals(asking.cents, status.getValue("amount").jsonPrimitive.long)
+
+        val accepted = post("/api/offers/$offerId/accept-counter", buyer.token).jsonBody()
+        assertEquals("Success", accepted.type())
+        assertEquals(asking.cents, accepted.getValue("offer").jsonObject.getValue("amount").jsonPrimitive.long)
     }
 }

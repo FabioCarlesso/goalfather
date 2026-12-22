@@ -22,6 +22,8 @@ import com.carlesso.goalfather.domain.rules.competitionOf
 import com.carlesso.goalfather.domain.rules.isForeignAt
 import com.carlesso.goalfather.domain.rules.isInFinalSeason
 import com.carlesso.goalfather.domain.rules.marketReferenceValue
+import com.carlesso.goalfather.domain.rules.leagueStrengthOf
+import com.carlesso.goalfather.domain.rules.releaseClauseOf
 import com.carlesso.goalfather.domain.rules.squadMarketValue
 import com.carlesso.goalfather.domain.rules.startingLineupIn
 import kotlinx.serialization.SerialName
@@ -113,7 +115,10 @@ data class PlayerDto(
 data class ContractDto(
     val start: String,
     val end: String,
-    /** Cláusula de rescisão, em centavos — ausente quando não há. */
+    /**
+     * Cláusula de rescisão, em centavos — ausente quando não há. No elenco de
+     * um clube da IA é a que vale lá (issue #140): a do contrato ou a padrão.
+     */
     val releaseClause: Long? = null,
     val finalSeason: Boolean,
 )
@@ -279,10 +284,19 @@ fun Player.toDto(
     },
     foreign = club?.let { isForeignAt(it) },
     marketValue = marketValue.cents,
-    contract = contract?.toDto(today),
+    // A cláusula que VALE no clube (issue #140): a do contrato ou, no elenco
+    // de um clube da IA, a padrão. É o número que o "Pagar a multa" usa.
+    contract = contract?.toDto(
+        today,
+        releaseClause = club?.let { releaseClauseOf(this, it, competitions.leagueStrengthOf(it)) }
+            ?: contract?.releaseClause,
+    ),
 )
 
-fun Employment.UnderContract.toDto(today: LocalDate?): ContractDto = ContractDto(
+fun Employment.UnderContract.toDto(
+    today: LocalDate?,
+    releaseClause: Money? = this.releaseClause,
+): ContractDto = ContractDto(
     start = start.toString(),
     end = end.toString(),
     releaseClause = releaseClause?.cents,

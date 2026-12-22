@@ -70,7 +70,7 @@ tags:
   - name: Board
     description: Diretoria — meta da temporada, confiança no técnico e demissão
   - name: Offers
-    description: Propostas de transferência entre técnicos humanos
+    description: Propostas de transferência por jogadores de outros técnicos e de clubes da IA
   # --- #132 Libertadores ---
   - name: Libertadores
     description: Copa Libertadores — fase de grupos, mata-mata e final única (issue #132)
@@ -675,17 +675,28 @@ paths:
     post:
       tags: [Offers]
       operationId: createOffer
-      summary: Fazer proposta por um jogador de outro técnico
+      summary: Fazer proposta por um jogador de outro clube
       description: |
-        Proposta em dinheiro por um jogador do elenco de outro clube com dono
-        humano (issue #63). Nada muda de mãos aqui: a proposta fica pendente
-        por `slotsLeft` encaixes jogados, até o vendedor aceitar ou recusar, o
-        comprador retirar ou o prazo vencer.
+        Proposta em dinheiro por um jogador do elenco de outro clube (issue
+        #63): de outro técnico ou, desde a issue #140, de um clube da IA. Em
+        geral nada muda de mãos aqui: a proposta fica pendente por `slotsLeft`
+        encaixes jogados, até o vendedor responder, o comprador retirar ou o
+        prazo vencer.
+
+        **Vendedor da IA (issue #140):** responde na virada do encaixe —
+        aceita (a transferência acontece ali), recusa ou contrapropõe
+        (`status` vira `Countered` com o valor pedido; o comprador responde com
+        `POST /api/offers/{id}/accept-counter` ou retira). **Multa paga:**
+        proposta com `amount` igual ou maior que a cláusula de rescisão
+        (`Contract.releaseClause` do jogador no elenco do vendedor) pula a
+        decisão do clube e transfere já na criação — o `Success` volta com a
+        proposta `Accepted`. Durante a simulação do encaixe, essa proposta volta
+        `RoundInProgress` e não nasce.
 
         As mesmas regras do aceite já valem na criação — valor mínimo, caixa do
-        comprador, elenco cheio, vendedor humano e elenco mínimo do vendedor
-        (11 jogadores, sem vender o último goleiro) — e voltam como variantes de
-        `TransferOfferResult` no 200. Uma proposta pendente por comprador ×
+        comprador, elenco cheio e elenco mínimo do vendedor (11 jogadores, sem
+        vender o último goleiro, também para o clube da IA) — e voltam como
+        variantes de `TransferOfferResult` no 200. Uma proposta pendente por comprador ×
         jogador: a segunda volta `OfferAlreadyPending` (retire a antiga para
         mudar o valor).
 
@@ -752,6 +763,40 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/offers/{id}/accept-counter:
+    post:
+      tags: [Offers]
+      operationId: acceptCounterOffer
+      summary: Aceitar a contraproposta do clube da IA (comprador)
+      description: |
+        O comprador aceita o valor pedido pelo clube da IA (issue #140): a
+        proposta precisa estar `Countered`. A transferência sai pelo valor da
+        contraproposta, que passa a ser o `amount` da proposta, com as mesmas
+        garantias do aceite (revalida as regras, tudo ou nada, rivais
+        expiram). Para recusar a contraproposta, o comprador retira
+        (`/withdraw`). Proposta em outro estado volta `OfferNotPending` ou
+        `OfferExpired`.
+      parameters:
+        - $ref: '#/components/parameters/OfferIdPath'
+      responses:
+        '200':
+          description: Resultado (transferência feita ou erro de negócio)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferOfferResult' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: O usuário não é dono do clube comprador (`FORBIDDEN`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Proposta (`OFFER_NOT_FOUND`) ou clube inexistente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/offers/{id}/reject:
     post:
       tags: [Offers]
@@ -783,6 +828,9 @@ paths:
       tags: [Offers]
       operationId: withdrawOffer
       summary: Retirar proposta (comprador)
+      description: |
+        Desiste da proposta ainda sem resposta ou, diante de uma contraproposta
+        do clube da IA (`Countered`, issue #140), recusa o valor pedido.
       parameters:
         - $ref: '#/components/parameters/OfferIdPath'
       responses:
@@ -2337,7 +2385,9 @@ components:
 
     TransferOffer:
       description: |
-        Proposta em dinheiro de um técnico por um jogador de outro (issue #63).
+        Proposta em dinheiro de um técnico por um jogador de outro clube, de
+        outro técnico ou da IA (issues #63 e #140). Numa contraproposta aceita,
+        `amount` passa a ser o valor pedido.
         Os nomes são uma foto do momento da proposta: o histórico segue legível
         depois que o jogador muda de clube ou se aposenta.
       type: object
@@ -2366,7 +2416,8 @@ components:
           minimum: 0
           description: |
             Encaixes jogados até a proposta expirar sem resposta (issue #125;
-            anda a cada encaixe encerrado — semanas sem jogo não contam).
+            anda a cada encaixe encerrado — semanas sem jogo não contam). Numa
+            contraproposta (issue #140), recomeça: é o prazo do comprador.
         status: { $ref: '#/components/schemas/OfferStatus' }
         contract:
           $ref: '#/components/schemas/ContractOffer'
@@ -2388,11 +2439,14 @@ components:
     OfferStatus:
       description: |
         Ciclo de vida da proposta — espelha o `sealed interface OfferStatus` do
-        domínio. Só `Pending` tem saída; os demais são terminais. O motivo da
-        expiração só existe DENTRO de `Expired`. No TS, `switch (status.type)`
+        domínio. Só `Pending` (aguardando o vendedor) e `Countered`
+        (aguardando o comprador, issue #140) têm saída; os demais são
+        terminais. O motivo da expiração só existe DENTRO de `Expired`, e o
+        valor pedido só DENTRO de `Countered`. No TS, `switch (status.type)`
         exaustivo.
       oneOf:
         - $ref: '#/components/schemas/PendingOfferStatus'
+        - $ref: '#/components/schemas/CounteredOfferStatus'
         - $ref: '#/components/schemas/AcceptedOfferStatus'
         - $ref: '#/components/schemas/RejectedOfferStatus'
         - $ref: '#/components/schemas/WithdrawnOfferStatus'
@@ -2401,6 +2455,7 @@ components:
         propertyName: type
         mapping:
           Pending:   '#/components/schemas/PendingOfferStatus'
+          Countered: '#/components/schemas/CounteredOfferStatus'
           Accepted:  '#/components/schemas/AcceptedOfferStatus'
           Rejected:  '#/components/schemas/RejectedOfferStatus'
           Withdrawn: '#/components/schemas/WithdrawnOfferStatus'
@@ -2411,6 +2466,16 @@ components:
       required: [type]
       properties:
         type: { type: string, enum: [Pending] }
+
+    CounteredOfferStatus:
+      description: |
+        O clube da IA pediu `amount` em vez do valor oferecido (issue #140): o
+        comprador aceita (`/accept-counter`) ou retira (`/withdraw`).
+      type: object
+      required: [type, amount]
+      properties:
+        type:   { type: string, enum: [Countered] }
+        amount: { type: integer, format: int64, description: Valor pedido, em centavos de USD }
 
     AcceptedOfferStatus:
       type: object
@@ -2474,7 +2539,6 @@ components:
         - $ref: '#/components/schemas/InsufficientFunds'
         - $ref: '#/components/schemas/SquadFull'
         - $ref: '#/components/schemas/PlayerNotAvailable'
-        - $ref: '#/components/schemas/SellerNotHuman'
         - $ref: '#/components/schemas/BuyerNotHuman'
         - $ref: '#/components/schemas/SellerSquadInvalid'
         - $ref: '#/components/schemas/OfferAlreadyPending'
@@ -2493,7 +2557,6 @@ components:
           InsufficientFunds:  '#/components/schemas/InsufficientFunds'
           SquadFull:          '#/components/schemas/SquadFull'
           PlayerNotAvailable: '#/components/schemas/PlayerNotAvailable'
-          SellerNotHuman:     '#/components/schemas/SellerNotHuman'
           BuyerNotHuman:      '#/components/schemas/BuyerNotHuman'
           SellerSquadInvalid: '#/components/schemas/SellerSquadInvalid'
           OfferAlreadyPending: '#/components/schemas/OfferAlreadyPending'
@@ -2519,14 +2582,6 @@ components:
       properties:
         type:    { type: string, enum: [InvalidAmount] }
         minimum: { type: integer, format: int64, description: Menor proposta aceita, em centavos de USD }
-
-    SellerNotHuman:
-      description: O clube vendedor é da IA — proposta é só entre técnicos humanos.
-      type: object
-      required: [type, clubId]
-      properties:
-        type:   { type: string, enum: [SellerNotHuman] }
-        clubId: { type: integer, format: int64 }
 
     BuyerNotHuman:
       description: |
@@ -4224,7 +4279,11 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: Cláusula de rescisão, em centavos de USD — ausente quando não há
+          description: |
+            Cláusula de rescisão, em centavos de USD — ausente quando não há.
+            No elenco de um clube da IA é a que vale lá (issue #140): a do
+            contrato ou, sem ela, a padrão (3× o valor de contrato pleno na
+            liga do clube). Proposta com esse valor contrata na hora.
         finalSeason:
           type: boolean
           description: |

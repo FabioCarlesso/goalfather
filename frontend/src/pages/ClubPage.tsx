@@ -17,9 +17,9 @@ import { LoadingState } from '../components/ui/LoadingState'
 import { CountryFlag } from '../components/CountryFlag'
 
 /**
- * Elenco de um clube rival (issue #63) — a vitrine de onde sai a proposta.
- * Clube com técnico humano mostra o formulário; clube da IA só o elenco, porque
- * proposta é negociação entre técnicos (o backend responde `SellerNotHuman`).
+ * Elenco de outro clube (issue #63) — a vitrine de onde sai a proposta. Desde a
+ * issue #140 todo clube negocia: o de técnico humano responde quando o técnico
+ * quiser; o da IA, na virada do encaixe. Pagar a multa contrata na hora.
  */
 export function ClubPage() {
   const { id } = useParams()
@@ -45,11 +45,13 @@ export function ClubPage() {
         <h1 className="text-3xl font-bold text-slate-100">{club.name}</h1>
         <p className="text-sm text-slate-300"><CountryFlag country={club.country} withName /></p>
         <p className="text-sm text-slate-400">
-          {human ? 'Técnico humano — aceita propostas' : 'Controlado pela IA — não negocia propostas'}
+          {human
+            ? 'Técnico humano — responde às propostas quando quiser'
+            : 'Controlado pela IA — responde às propostas na virada do encaixe'}
         </p>
       </header>
 
-      {human ? <OfferForm seller={club} myClubId={myClubId} /> : <SquadList squad={club.squad} />}
+      <OfferForm seller={club} myClubId={myClubId} />
     </section>
   )
 }
@@ -80,6 +82,9 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
     setRefusal(null)
   }
 
+  /** A multa do jogador escolhido, se houver (a padrão, num clube da IA). */
+  const clause = selected?.contract?.releaseClause
+
   const submit = () => {
     if (!selected || !valid) return
     create.mutate(
@@ -99,10 +104,26 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
         <div className="rounded-lg border border-emerald-800/60 bg-emerald-950/30 p-4 space-y-3">
           <h2 className="text-lg font-semibold text-slate-100">Proposta por {selected.name}</h2>
           <p className="text-sm text-slate-400">
-            O {seller.name} tem algumas rodadas para responder. Se aceitar, o
-            valor sai do seu caixa e o jogador entra no seu elenco na hora,
-            com o contrato abaixo — que ele precisa aceitar antes.
+            {seller.ownerId != null
+              ? `O técnico do ${seller.name} tem algumas rodadas para responder.`
+              : `O ${seller.name} responde na virada do encaixe: aceita, recusa ou pede mais.`}{' '}
+            Fechado o acordo, o valor sai do seu caixa e o jogador entra no seu
+            elenco com o contrato abaixo — que ele precisa aceitar antes.
           </p>
+          {clause != null && (
+            <p className="text-sm text-slate-300">
+              Cláusula de rescisão no {seller.name}:{' '}
+              <span className="font-mono text-slate-100">{formatMoney(clause)}</span>. Pagando a
+              multa, o clube é obrigado a liberar e o jogador vem na hora.{' '}
+              <button
+                type="button"
+                onClick={() => setReais(clause / 100)}
+                className="text-emerald-300 underline hover:text-emerald-200"
+              >
+                Pagar a multa
+              </button>
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <label className="text-sm text-slate-400">
               Valor da proposta ({CURRENCY_SYMBOL})

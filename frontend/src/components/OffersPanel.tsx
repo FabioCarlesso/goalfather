@@ -3,6 +3,7 @@ import { formatMoney } from '../domain/formatters'
 import { contractOfferSummary } from '../domain/contractOffers'
 import {
   expiryReasonLabel,
+  isOpenOffer,
   isPendingOffer,
   offerStatusLabel,
   receivedOffers,
@@ -24,9 +25,10 @@ interface Props {
 }
 
 /**
- * Propostas entre técnicos na Dashboard (issue #63): as recebidas, com
- * aceitar/recusar, e as enviadas, com retirar. O painel só exibe e dispara —
- * quem decide se a transferência pode acontecer é o backend.
+ * Propostas na Dashboard (issue #63): as recebidas, com aceitar/recusar, e as
+ * enviadas, com retirar — ou, diante da contraproposta de um clube da IA
+ * (issue #140), aceitar o valor pedido. O painel só exibe e dispara — quem
+ * decide se a transferência pode acontecer é o backend.
  */
 export function OffersPanel({ offers, clubId, onAction, busyOfferId = null }: Props) {
   const received = receivedOffers(offers, clubId)
@@ -46,7 +48,7 @@ export function OffersPanel({ offers, clubId, onAction, busyOfferId = null }: Pr
           )}
         </>
       }
-      actions={<span className="text-xs text-text-muted">entre técnicos da liga</span>}
+      actions={<span className="text-xs text-text-muted">clubes da IA respondem na virada do encaixe</span>}
       className="space-y-4"
     >
 
@@ -82,23 +84,46 @@ export function OffersPanel({ offers, clubId, onAction, busyOfferId = null }: Pr
 
       <OfferList
         title="Enviadas"
-        emptyText="Nenhuma proposta enviada. Veja os elencos rivais na Tabela."
+        emptyText="Nenhuma proposta enviada. Veja os elencos dos outros clubes na Tabela."
         offers={sent}
         describe={(o) => (
           <>
             <span className="font-mono text-slate-100">{formatMoney(o.amount)}</span> por{' '}
             <strong className="text-slate-100">{o.playerName}</strong> ({o.sellerClubName})
+            {o.status.type === 'Countered' && (
+              <span className="block text-xs text-amber-300">
+                O {o.sellerClubName} pede{' '}
+                <span className="font-mono">{formatMoney(o.status.amount)}</span>
+              </span>
+            )}
             <ContractTerms offer={o} />
           </>
         )}
-        actions={(o) => (
-          <ActionButton
-            label="Retirar"
-            tone="neutral"
-            disabled={busyOfferId === o.id}
-            onClick={() => onAction(o.id, 'withdraw')}
-          />
-        )}
+        actions={(o) => o.status.type === 'Countered'
+          ? (
+            <>
+              <ActionButton
+                label="Aceitar contraproposta"
+                tone="accept"
+                disabled={busyOfferId === o.id}
+                onClick={() => onAction(o.id, 'accept-counter')}
+              />
+              <ActionButton
+                label="Recusar"
+                tone="neutral"
+                disabled={busyOfferId === o.id}
+                onClick={() => onAction(o.id, 'withdraw')}
+              />
+            </>
+          )
+          : (
+            <ActionButton
+              label="Retirar"
+              tone="neutral"
+              disabled={busyOfferId === o.id}
+              onClick={() => onAction(o.id, 'withdraw')}
+            />
+          )}
       />
     </Card>
   )
@@ -117,17 +142,17 @@ function OfferList({
   describe: (offer: TransferOffer) => ReactNode
   actions: (offer: TransferOffer) => ReactNode
 }) {
-  const pending = offers.filter(isPendingOffer)
-  const resolved = offers.filter((o) => !isPendingOffer(o)).slice(0, RECENT_RESOLVED)
+  const open = offers.filter(isOpenOffer)
+  const resolved = offers.filter((o) => !isOpenOffer(o)).slice(0, RECENT_RESOLVED)
 
   return (
     <div>
       <h3 className="mb-2 text-xs uppercase tracking-wide text-text-muted">{title}</h3>
-      {pending.length === 0 && resolved.length === 0 ? (
+      {open.length === 0 && resolved.length === 0 ? (
         <p className="text-sm italic text-text-muted">{emptyText}</p>
       ) : (
         <ul className="divide-y divide-slate-800 rounded-md border border-slate-800">
-          {pending.map((o) => (
+          {open.map((o) => (
             <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm text-slate-300">
               <span>
                 {describe(o)}
@@ -153,6 +178,7 @@ function OfferList({
 function StatusTag({ offer }: { offer: TransferOffer }) {
   const color = {
     Pending:   'text-amber-300',
+    Countered: 'text-amber-300',
     Accepted:  'text-emerald-400',
     Rejected:  'text-red-400',
     Withdrawn: 'text-slate-400',
