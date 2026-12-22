@@ -29,9 +29,10 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.LocalDate
 
 /**
- * Renovação de contrato (issue #138) e pré-contrato (issue #141). Como no mercado, o desfecho de NEGÓCIO
- * volta no 200 (`RenewalResult`, com o `type` discriminador); só posse,
- * existência e termos malformados viram status HTTP.
+ * Renovação de contrato (issue #138) e pré-contrato (issue #141). Como no
+ * mercado, o desfecho de NEGÓCIO volta no 200 (`RenewalResult` e
+ * `PreContractResult`, com o `type` discriminador); só posse, existência e
+ * termos malformados viram status HTTP.
  */
 @RestController
 class ContractController(
