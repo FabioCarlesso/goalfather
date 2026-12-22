@@ -209,7 +209,7 @@ export function MarketPage() {
           description={
             <>
               <p>
-                Sem contrato: {signing.player.name} só assina se aceitar o salário e a duração.
+                Sem contrato: {signing.player.name} só assina se aceitar o salário e a duração.{' '}
                 {signing.price === 0 ? (
                   'Sem taxa de transferência.'
                 ) : (
