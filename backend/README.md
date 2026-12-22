@@ -17,6 +17,17 @@ Estado dev fica em `./data/` (H2 file-based). Para resetar: `rm -rf data/`.
 
 Imagem multi-stage (build com Gradle 8.11.1/JDK 21 → runtime JRE 21 Alpine).
 
+**Runtime fixado em `eclipse-temurin:21.0.13.1_2-jre-alpine@sha256:…`** (issue
+#159), não na tag flutuante `21-jre-alpine`. A 21.0.13.1 corrige a
+[CVE-2026-114938 ("Java4Shell")](https://nvd.nist.gov/vuln/detail/CVE-2026-114938),
+uma RCE no intrínseco do JIT para `java.util.Base64` em x86-64 com AVX-512
+VBMI. O JWT (header `Authorization` e `?token=` do WebSocket) chega em Base64,
+então a falha estava exposta. Como defesa extra, `JAVA_OPTS` traz
+`-XX:-UseBASE64Intrinsics`. A flag pode sair quando todo ambiente estiver em JDK
+≥ 21.0.13.1. Para subir de versão, troque a tag e o digest no `Dockerfile`
+(`docker buildx imagetools inspect eclipse-temurin:<tag>`) e refaça com
+`docker compose build --pull backend`.
+
 ```bash
 # Build (contexto = este diretório)
 docker build -t goalfather-backend .
@@ -47,7 +58,7 @@ pelo `depends_on` do docker-compose).
 | `DB_URL` | `jdbc:postgresql://localhost:5432/goalfather` | JDBC do Postgres (perfil prod) |
 | `DB_USER` | `goalfather` | usuário do banco |
 | `DB_PASSWORD` | `goalfather` | senha do banco |
-| `JAVA_OPTS` | `-XX:MaxRAMPercentage=75` | flags da JVM |
+| `JAVA_OPTS` | `-XX:MaxRAMPercentage=75 -XX:-UseBASE64Intrinsics` | flags da JVM. Quem sobrescrever deve manter a flag do Base64 (CVE-2026-114938) |
 
 ## Validação do profile `prod` (PostgreSQL)
 
