@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { api } from '../client'
 import { clubKey } from './useClub'
+import { preContractLabel } from '../../domain/contractOffers'
 import type { ContractOffer, RenewalResult } from '../../domain/types'
 
 const RENEW_RESULT_TOAST = 'renew-result'
@@ -28,6 +29,10 @@ export function useRenewContract(clubId: number) {
           return
         case 'PlayerNotAvailable':
           toast.error('Este jogador não está mais no seu elenco.', { id: RENEW_RESULT_TOAST })
+          qc.invalidateQueries({ queryKey: clubKey(clubId) })
+          return
+        case 'PreContractSigned':
+          toast.error(`Ele não renova mais: ${preContractLabel(result.preContract)}.`, { id: RENEW_RESULT_TOAST })
           qc.invalidateQueries({ queryKey: clubKey(clubId) })
           return
         case 'Conflict':

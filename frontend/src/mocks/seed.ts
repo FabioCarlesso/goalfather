@@ -4,6 +4,7 @@
 // (mocks/) é removida.
 
 import type {
+  ContractOffer,
   BoardReview,
   CareerCampaign,
   Club,
@@ -533,6 +534,8 @@ export const state = {
   // Esfriamento da renovação (issue #138): `${playerId}:${clubId}` → até quando
   // (exclusive) o jogador não ouve nova proposta daquele clube.
   contractTalks: {} as Record<string, string>,
+  /** Termos aceitos em pré-contratos ainda não cumpridos, por jogador (issue #141). */
+  preContractTerms: {} as Record<number, ContractOffer>,
   // Amarelos pendentes por jogador e competição (issue #130) — o contrato não
   // os expõe, então o mock guarda à parte, como o backend no `discipline_json`.
   pendingYellows: {} as PendingYellows,

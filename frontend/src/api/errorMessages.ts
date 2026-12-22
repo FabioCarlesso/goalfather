@@ -5,10 +5,10 @@ import { ApiError } from './client'
 import { formatMoney, formatSeats } from '../domain/formatters'
 import { formatGameDate } from '../domain/calendar'
 import { MIN_STADIUM_EXPANSION_SEATS } from './queries/useExpandStadium'
-import type { TransferOfferResult, TransferResult } from '../domain/types'
+import type { PreContract, PreContractResult, TransferOfferResult, TransferResult } from '../domain/types'
 import { offerStatusLabel, expiryReasonLabel } from '../domain/offers'
 import { registrationLimitMessage, windowClosedMessage } from '../domain/transferWindow'
-import { refusalMessage } from '../domain/contractOffers'
+import { preContractLabel, refusalMessage } from '../domain/contractOffers'
 
 /** Mensagens por `code` estável do ErrorResponse (não pela mensagem livre). */
 const MESSAGES: Record<string, string> = {
@@ -84,6 +84,36 @@ export function transferErrorMessage(result: Exclude<TransferResult, { type: 'Su
     // Termos pessoais recusados (issue #138).
     case 'PlayerRefused':
       return refusalMessage(result)
+    case 'PreContractSigned':
+      return preContractSignedMessage(result.preContract)
+  }
+}
+
+/** Ele já se comprometeu com outro clube (issue #141). */
+const preContractSignedMessage = (preContract: PreContract): string =>
+  `O jogador já está comprometido: ${preContractLabel(preContract)}.`
+
+/** Erros de negócio do pré-contrato (issue #141), que chegam no 200. */
+export function preContractErrorMessage(result: Exclude<PreContractResult, { type: 'Signed' }>): string {
+  switch (result.type) {
+    case 'TooEarly':
+      return `Ele só pode assinar pré-contrato a partir de ${formatGameDate(result.eligibleFrom)}.`
+    case 'PreContractSigned':
+      return preContractSignedMessage(result.preContract)
+    case 'PlayerRefused':
+      return refusalMessage(result)
+    case 'PlayerNotAvailable':
+      return 'O jogador não está mais no elenco deste clube.'
+    case 'SquadFull':
+      return `Seu elenco já estará cheio na chegada dele — limite de ${result.maxSize} jogadores.`
+    case 'SellerSquadInvalid':
+      return result.violation === 'NO_GOALKEEPER'
+        ? 'O clube atual ficaria sem goleiro.'
+        : `O clube atual ficaria com menos de ${result.minSquadSize} jogadores.`
+    case 'TransferWindowClosed':
+      return 'A sua federação não tem janela prevista para registrar o jogador.'
+    case 'Conflict':
+      return 'O clube do jogador foi alterado por outra operação ao mesmo tempo — nada foi aplicado. Tente de novo.'
   }
 }
 
@@ -149,5 +179,7 @@ export function offerErrorMessage(
       return registrationLimitMessage(result.limit)
     case 'PlayerRefused':
       return refusalMessage(result)
+    case 'PreContractSigned':
+      return preContractSignedMessage(result.preContract)
   }
 }

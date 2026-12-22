@@ -1,5 +1,7 @@
 package com.carlesso.goalfather.domain.model
 
+import kotlinx.serialization.Serializable
+
 /**
  * Os termos pessoais oferecidos a um jogador (issue #138): salário mensal,
  * duração e, opcionalmente, cláusula de rescisão. Vale para as três formas de
@@ -12,7 +14,11 @@ package com.carlesso.goalfather.domain.model
  * erro de validação — é a resposta dele (`TOO_SHORT`/`TOO_LONG`) —, por isso o
  * `init` não a restringe. Já salário negativo e cláusula não positiva são
  * pedidos sem sentido, e o adapter web os barra antes (400) de chegarem aqui.
+ *
+ * `@Serializable` porque viaja dentro do [PreContract] do jogador (issue #141),
+ * que o `lineup_json` guarda inteiro.
  */
+@Serializable
 data class ContractOffer(
     val salary: Money,
     val years: Int,

@@ -6,7 +6,7 @@ describe('ContractInfo (issue #136)', () => {
   it('mostra salário e término do contrato', () => {
     render(
       <ContractInfo
-        player={{ name: 'Renato', salary: 11_000_00, contract: { start: '2026-01-01', end: '2028-12-31', finalSeason: false } }}
+        player={{ name: 'Renato', salary: 11_000_00, contract: { start: '2026-01-01', end: '2028-12-31', finalSeason: false, canSignPreContract: false } }}
       />,
     )
     expect(screen.getByText(/\/mês/)).toBeInTheDocument()
@@ -17,7 +17,7 @@ describe('ContractInfo (issue #136)', () => {
   it('destaca o contrato na última temporada', () => {
     render(
       <ContractInfo
-        player={{ name: 'Renato', salary: 11_000_00, contract: { start: '2026-01-01', end: '2026-12-31', finalSeason: true } }}
+        player={{ name: 'Renato', salary: 11_000_00, contract: { start: '2026-01-01', end: '2026-12-31', finalSeason: true, canSignPreContract: false } }}
       />,
     )
     expect(screen.getByText('ÚLTIMO ANO')).toBeInTheDocument()

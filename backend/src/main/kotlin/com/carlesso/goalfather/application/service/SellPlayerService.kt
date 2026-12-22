@@ -43,6 +43,7 @@ class SellPlayerService(
             ?: return TransferResult.PlayerNotAvailable(playerId)
         val player = club.squad.firstOrNull { it.id == playerId }
             ?: return TransferResult.PlayerNotAvailable(playerId)
+        player.preContract?.let { return TransferResult.PreContractSigned(playerId, it) }
         windows.saleBlocker(club)?.let { return it.toTransferResult(playerId) }
 
         val salePrice = salePriceCalc(squadMarketValue(player, club, catalogRepo.findAll(), leagueRepo.today()))

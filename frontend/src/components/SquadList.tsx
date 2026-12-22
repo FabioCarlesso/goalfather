@@ -53,15 +53,17 @@ export function SquadList({ squad, onSell, sellingPlayerId, sellDisabled, onRene
               <button
                 type="button"
                 onClick={() => onRenew(p)}
+                // Já acertou com outro clube (issue #141): o backend recusaria.
+                disabled={p.contract?.preContract != null}
                 aria-label={`Renovar ${p.name}`}
-                className="rounded-md border border-slate-700 hover:border-emerald-600 hover:text-emerald-300 px-2 py-1 text-xs text-slate-400 transition-colors"
+                className="rounded-md border border-slate-700 hover:border-emerald-600 hover:text-emerald-300 disabled:opacity-50 px-2 py-1 text-xs text-slate-400 transition-colors"
               >
                 Renovar
               </button>
               <button
                 type="button"
                 onClick={() => onSell(p)}
-                disabled={sellDisabled}
+                disabled={sellDisabled || p.contract?.preContract != null}
                 aria-label={`Vender ${p.name}`}
                 className="rounded-md border border-slate-700 hover:border-red-600 hover:text-red-400 disabled:opacity-50 px-2 py-1 text-xs text-slate-400 transition-colors"
               >

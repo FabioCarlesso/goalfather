@@ -5,7 +5,7 @@
 
 import { formatGameDate } from './calendar'
 import { formatMoney } from './formatters'
-import type { ContractOffer, PlayerRefused, RefusalReason } from './types'
+import type { ContractOffer, PlayerRefused, PreContract, RefusalReason } from './types'
 
 /** Durações que o contrato permite oferecer (1 a 5 temporadas); o jogador decide se topa. */
 export const CONTRACT_YEARS_OPTIONS = [1, 2, 3, 4, 5] as const
@@ -45,6 +45,10 @@ export function refusalMessage(refusal: Pick<PlayerRefused, 'reason' | 'demanded
 /** Esfriamento da renovação: até quando ele não ouve nova proposta. */
 export const cooldownMessage = (until: string): string =>
   `O jogador se sentiu desrespeitado e só volta a conversar em ${formatGameDate(until)}.`
+
+/** "Pré-contrato com X a partir de 04/01/2027" (issue #141). */
+export const preContractLabel = ({ clubName, effectiveFrom }: PreContract): string =>
+  `Pré-contrato com ${clubName} a partir de ${formatGameDate(effectiveFrom)}`
 
 /**
  * A oferta que atende à recusa: o salário que ele pede e a duração atual,

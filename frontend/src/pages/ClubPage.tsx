@@ -3,10 +3,12 @@ import { ContractInfo } from '../components/ContractInfo'
 import { PageTitle } from '../components/PageTitle'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { useClub } from '../api/queries/useClub'
+import { useSignPreContract } from '../api/queries/useSignPreContract'
 import { useCreateOffer, MIN_OFFER_CENTS } from '../api/queries/useOffers'
 import { useMyClubId } from '../auth/useMyClubId'
 import { CURRENCY_SYMBOL, formatMoney } from '../domain/formatters'
 import type { Club, ContractOffer, Player, PlayerRefused } from '../domain/types'
+import { ContractOfferModal } from '../components/ContractOfferModal'
 import { ContractTermsFields } from '../components/ContractTermsFields'
 import { PlayerRefusalNotice } from '../components/PlayerRefusalNotice'
 import { MIN_CONTRACT_SALARY_CENTS, offerMeetingRefusal } from '../domain/contractOffers'
@@ -73,6 +75,8 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
   const [reais, setReais] = useState(MIN_OFFER_CENTS / 100)
   const [terms, setTerms] = useState<ContractOffer>({ salary: MIN_CONTRACT_SALARY_CENTS, years: 3 })
   const [refusal, setRefusal] = useState<PlayerRefused | null>(null)
+  // Pré-contrato (issue #141): o jogador em negociação, com modal próprio.
+  const [preContracting, setPreContracting] = useState<Player | null>(null)
 
   const valid = Number.isInteger(reais) && reais * 100 >= MIN_OFFER_CENTS
 
@@ -162,16 +166,81 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
       <SquadList
         squad={seller.squad}
         action={(p) => (
-          <button
-            onClick={() => select(p)}
-            aria-pressed={selected?.id === p.id}
-            className="rounded-md border border-slate-700 hover:border-emerald-600 hover:text-emerald-300 px-2 py-1 text-xs text-slate-400 transition-colors"
-          >
-            Propor
-          </button>
+          <>
+            {p.contract?.canSignPreContract && (
+              <button
+                onClick={() => setPreContracting(p)}
+                aria-label={`Oferecer pré-contrato a ${p.name}`}
+                className={ACTION_CLASS}
+              >
+                Pré-contrato
+              </button>
+            )}
+            <button
+              onClick={() => select(p)}
+              aria-pressed={selected?.id === p.id}
+              // Comprometido com um terceiro clube: ninguém mais o compra.
+              disabled={p.contract?.preContract != null && p.contract.preContract.clubId !== myClubId}
+              className={ACTION_CLASS}
+            >
+              Propor
+            </button>
+          </>
         )}
       />
+
+      {preContracting && (
+        <PreContractModal
+          key={preContracting.id}
+          player={preContracting}
+          current={seller}
+          myClubId={myClubId}
+          onClose={() => setPreContracting(null)}
+        />
+      )}
     </>
+  )
+}
+
+const ACTION_CLASS =
+  'rounded-md border border-slate-700 hover:border-emerald-600 hover:text-emerald-300 disabled:opacity-50 px-2 py-1 text-xs text-slate-400 transition-colors'
+
+/** Oferta de pré-contrato (issue #141): só os termos do jogador — o clube atual não opina nem recebe. */
+function PreContractModal({ player, current, myClubId, onClose }: {
+  player: Player
+  current: Club
+  myClubId: number
+  onClose: () => void
+}) {
+  const sign = useSignPreContract(myClubId)
+  const refusal = sign.data?.type === 'PlayerRefused' ? sign.data : null
+
+  return (
+    <ContractOfferModal
+      open
+      title={`Pré-contrato com ${player.name}`}
+      description={
+        <div className="space-y-1">
+          <p>Contrato no {current.name}:</p>
+          <ContractInfo player={player} />
+          <p className="text-text-muted">
+            Aceitando, ele fica no {current.name} até o contrato acabar e chega ao
+            seu clube, sem taxa, na primeira janela depois disso.
+          </p>
+        </div>
+      }
+      initialOffer={initialTermsFor(player)}
+      submitLabel="Oferecer pré-contrato"
+      pending={sign.isPending}
+      refusal={refusal}
+      onSubmit={(contract) =>
+        sign.mutate(
+          { currentClubId: current.id, playerId: player.id, contract },
+          { onSuccess: (result) => { if (result.type !== 'PlayerRefused') onClose() } },
+        )
+      }
+      onClose={onClose}
+    />
   )
 }
 

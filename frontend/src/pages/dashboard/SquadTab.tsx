@@ -51,6 +51,7 @@ export function SquadTab() {
           switch (result.type) {
             case 'Renewed':
             case 'PlayerNotAvailable':
+            case 'PreContractSigned':
             case 'Conflict':
               setRenewing(null)
               return

@@ -1121,7 +1121,7 @@ export const contractFor = (
   season: number,
   seasons: number,
   countryCode: string,
-): Contract => ({ start, end: seasonEndOf(season + seasons - 1, countryCode), finalSeason: false })
+): Contract => ({ start, end: seasonEndOf(season + seasons - 1, countryCode), finalSeason: false, canSignPreContract: false })
 
 /** Última temporada do contrato em [today]: passou do término menos um ano. */
 export const isInFinalSeason = (contract: Pick<Contract, 'end'>, today: string): boolean => {
@@ -1164,11 +1164,14 @@ export function contractTurnover(
   targetSize?: number,
 ): { squad: Player[]; released: Player[] } {
   const seasonEnd = seasonEndOf(endedSeason, countryCode)
-  const expires = (p: Player): boolean => p.contract !== undefined && p.contract.end <= seasonEnd
+  const expires = (p: Player): boolean => 
+    p.contract !== undefined && !p.contract.preContract && p.contract.end <= seasonEnd
   if (human) {
     return { squad: squad.filter((p) => !expires(p)), released: squad.filter(expires).map(releasedPlayer) }
   }
-  const leaving = surplus(squad, squad.filter(expires), targetSize === undefined ? 0 : squad.length - targetSize)
+  // Pré-contrato assinado (issue #141): fica até a data, mas a vaga já é da base.
+  const remaining = squad.filter((p) => !p.contract?.preContract)
+  const leaving = surplus(remaining, squad.filter(expires), targetSize === undefined ? 0 : remaining.length - targetSize)
   const start = seasonStartOf(endedSeason + 1, countryCode)
   return {
     squad: squad

@@ -31,13 +31,17 @@ export function squadViolationAfterSale(squad: Player[], playerId: number): 'TOO
 /** Espelha `offerBlocker`, na mesma ordem de checagem. */
 export function offerBlocker(buyer: OfferClub, seller: OfferClub, playerId: number, amount: number): Rejection | null {
   if (amount < MIN_OFFER_CENTS) return { type: 'InvalidAmount', minimum: MIN_OFFER_CENTS }
-  if (buyer.id === seller.id || !seller.squad.some((p) => p.id === playerId)) {
-    return { type: 'PlayerNotAvailable', playerId }
-  }
+  const target = seller.squad.find((p) => p.id === playerId)
+  if (buyer.id === seller.id || !target) return { type: 'PlayerNotAvailable', playerId }
+  // Pré-contrato com um terceiro (issue #141); o próprio destino pode antecipar a chegada.
+  const preContract = target.contract?.preContract
+  if (preContract && preContract.clubId !== buyer.id) return { type: 'PreContractSigned', playerId, preContract }
   if (buyer.ownerId == null) return { type: 'BuyerNotHuman', clubId: buyer.id }
   if (buyer.cash < amount) return { type: 'InsufficientFunds', available: buyer.cash, required: amount }
   if (buyer.squad.length >= MAX_SQUAD_SIZE) return { type: 'SquadFull', maxSize: MAX_SQUAD_SIZE }
-  const violation = squadViolationAfterSale(seller.squad, playerId)
+  // Clube da IA: quem já está de saída não conta para o elenco mínimo (issue #141).
+  const lasting = seller.squad.filter((p) => seller.ownerId != null || !p.contract?.preContract || p.id === playerId)
+  const violation = squadViolationAfterSale(lasting, playerId)
   if (violation) return { type: 'SellerSquadInvalid', violation, minSquadSize: MIN_SQUAD_SIZE }
   return null
 }

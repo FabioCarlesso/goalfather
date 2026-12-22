@@ -12,6 +12,7 @@ import com.carlesso.goalfather.application.port.`in`.ExpandStadiumUseCase
 import com.carlesso.goalfather.application.port.`in`.LoginUseCase
 import com.carlesso.goalfather.application.port.`in`.NationalTeamClock
 import com.carlesso.goalfather.application.port.`in`.PlayRoundUseCase
+import com.carlesso.goalfather.application.port.`in`.PreContractClock
 import com.carlesso.goalfather.application.port.`in`.RegisterUserUseCase
 import com.carlesso.goalfather.application.port.`in`.RoundReadinessUseCase
 import com.carlesso.goalfather.application.port.`in`.SaveLineupUseCase
@@ -33,6 +34,7 @@ import com.carlesso.goalfather.application.port.out.LeagueRepository
 import com.carlesso.goalfather.application.port.out.MarketRepository
 import com.carlesso.goalfather.application.port.out.PasswordHasher
 import com.carlesso.goalfather.application.port.out.PlayerRepository
+import com.carlesso.goalfather.application.port.out.PreContractRepository
 import com.carlesso.goalfather.application.port.out.RoundReadinessRepository
 import com.carlesso.goalfather.application.port.out.SeasonHistoryRepository
 import com.carlesso.goalfather.application.port.out.PlayerRegistrationRepository
@@ -50,6 +52,7 @@ import com.carlesso.goalfather.application.service.ExpandStadiumService
 import com.carlesso.goalfather.application.service.LoginService
 import com.carlesso.goalfather.application.service.PlayMatchService
 import com.carlesso.goalfather.application.service.PlayRoundService
+import com.carlesso.goalfather.application.service.PreContractService
 import com.carlesso.goalfather.application.service.RoundFinalizationGate
 import com.carlesso.goalfather.application.service.RegisterUserService
 import com.carlesso.goalfather.application.service.RoundReadinessService
@@ -192,6 +195,8 @@ class BeanConfig {
         transferWindows: TransferWindowGuard,
         // Clube da IA responde às propostas na virada (issue #140).
         aiSellers: AiSellerDesk,
+        // Mudança de clube por pré-contrato (issue #141).
+        preContracts: PreContractClock,
     ): PlayRoundUseCase = PlayRoundService(
         clubRepo,
         leagueRepo,
@@ -210,6 +215,7 @@ class BeanConfig {
         nationalTeams = nationalTeams,
         transferWindows = transferWindows,
         aiSellers = aiSellers,
+        preContracts = preContracts,
     )
 
     /**
@@ -243,6 +249,20 @@ class BeanConfig {
         catalogRepo: CompetitionCatalogRepository,
         talks: ContractTalksRepository,
     ): RenewContractUseCase = RenewContractService(clubRepo, leagueRepo, catalogRepo, talks)
+
+    /**
+     * Pré-contratos (issue #141). Tipo de retorno concreto, como o
+     * [transferOfferService]: um bean só para `PreContractUseCase` (controller)
+     * e `PreContractClock` (`PlayRoundService`).
+     */
+    @Bean
+    fun preContractService(
+        clubRepo: ClubRepository,
+        leagueRepo: LeagueRepository,
+        catalogRepo: CompetitionCatalogRepository,
+        preContracts: PreContractRepository,
+        windows: TransferWindowGuard,
+    ): PreContractService = PreContractService(clubRepo, leagueRepo, catalogRepo, preContracts, windows)
 
     /** Painel da diretoria: meta da temporada e confiança no técnico (issue #62). */
     @Bean

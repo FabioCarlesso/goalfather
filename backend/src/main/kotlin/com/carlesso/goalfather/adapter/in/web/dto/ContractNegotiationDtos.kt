@@ -5,6 +5,7 @@ import com.carlesso.goalfather.domain.model.MAX_SALARY
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.rules.PlayerResponse
 import com.carlesso.goalfather.domain.rules.RefusalReason
+import com.carlesso.goalfather.domain.rules.SquadViolation
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
@@ -80,6 +81,69 @@ sealed interface RenewalResultDto {
     @Serializable
     @SerialName("Conflict")
     data class Conflict(val clubId: Long) : RenewalResultDto
+
+    /** Já assinou pré-contrato com outro clube (issue #141). */
+    @Serializable
+    @SerialName("PreContractSigned")
+    data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : RenewalResultDto
+}
+
+/** Pré-contrato oferecido a um jogador de [currentClubId] (issue #141). */
+@Serializable
+data class PreContractRequest(
+    val currentClubId: Long,
+    val playerId: Long,
+    val contract: ContractOfferDto,
+)
+
+/** Resultado do pré-contrato — espelha o `oneOf` de `PreContractResult` no contrato. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable
+@JsonClassDiscriminator("type")
+sealed interface PreContractResultDto {
+
+    @Serializable
+    @SerialName("Signed")
+    data class Signed(val player: PlayerDto) : PreContractResultDto
+
+    @Serializable
+    @SerialName("TooEarly")
+    data class TooEarly(val playerId: Long, val eligibleFrom: String) : PreContractResultDto
+
+    @Serializable
+    @SerialName("PreContractSigned")
+    data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : PreContractResultDto
+
+    @Serializable
+    @SerialName("PlayerRefused")
+    data class PlayerRefused(
+        val playerId: Long,
+        val reason: RefusalReason,
+        val demandedSalary: Long,
+        val minYears: Int,
+        val maxYears: Int,
+    ) : PreContractResultDto
+
+    @Serializable
+    @SerialName("PlayerNotAvailable")
+    data class PlayerNotAvailable(val playerId: Long) : PreContractResultDto
+
+    @Serializable
+    @SerialName("SquadFull")
+    data class SquadFull(val maxSize: Int) : PreContractResultDto
+
+    @Serializable
+    @SerialName("SellerSquadInvalid")
+    data class SellerSquadInvalid(val violation: SquadViolation, val minSquadSize: Int) : PreContractResultDto
+
+    /** Sem janela no calendário da federação do comprador — mesmo schema do mercado, sem data. */
+    @Serializable
+    @SerialName("TransferWindowClosed")
+    data class TransferWindowClosed(val nextOpens: String? = null) : PreContractResultDto
+
+    @Serializable
+    @SerialName("Conflict")
+    data class Conflict(val clubId: Long) : PreContractResultDto
 }
 
 /** A recusa como a API a descreve nas três rotas: a faixa de durações em duas pontas. */

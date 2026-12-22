@@ -86,6 +86,9 @@ data class Player(
      */
     val contract: Employment.UnderContract? get() = employment as? Employment.UnderContract
 
+    /** O pré-contrato assinado com outro clube (issue #141), se houver. */
+    val preContract: PreContract? get() = contract?.preContract
+
     /**
      * Salário do vínculo (issue #136): o do contrato, e zero para o livre —
      * quem não tem clube não entra em folha nenhuma. Derivado (não é campo),
