@@ -174,7 +174,8 @@ fun Player.transferredTo(club: Club, today: LocalDate?): Player {
     val start = today ?: current.start
     val span = club.contractSpan
     val end = maxOf(span.end(span.seasonOn(current.end)), span.end(span.seasonOn(start.plusDays(1))))
-    return signed(current.copy(clubId = club.id, start = start, end = end))
+    // O pré-contrato (issue #141) morre com o vínculo antigo.
+    return signed(current.copy(clubId = club.id, start = start, end = end, preContract = null))
 }
 
 /**
@@ -215,19 +216,25 @@ data class ContractTurnover(
  *   sem deixar posição abaixo do mínimo ([MIN_PER_POSITION]). É o que segura
  *   o tamanho do mundo ao longo das temporadas.
  *
+ * - **Pré-contrato assinado (issue #141):** nem livre nem renovado, em clube
+ *   nenhum. O jogador fica no elenco até a data do pré-contrato, quando muda de
+ *   clube (`PreContractService.complete`). Não conta para o [targetSize]: a
+ *   vaga dele já é de um garoto da base.
+ *
  * A seed vem de fora ([renewalSeed]): a mesma virada dá as mesmas renovações.
  */
 fun contractTurnover(club: Club, endedSeason: Int, targetSize: Int? = null): ContractTurnover {
     val span = club.contractSpan
     val seasonEnd = span.end(endedSeason)
     // `partition` divide a lista em duas por um predicado — o par (venceu, segue).
-    val (expiring, staying) = club.squad.partition { it.contractExpiresBy(seasonEnd) }
+    val (expiring, staying) = club.squad.partition { it.contractExpiresBy(seasonEnd) && it.preContract == null }
     if (expiring.isEmpty()) return ContractTurnover(club.squad, released = emptyList(), renewed = emptyList())
 
     if (club.ownerId != null) {
         return ContractTurnover(squad = staying, released = expiring.map { it.released() }, renewed = emptyList())
     }
-    val leaving = surplus(club.squad, expiring, excess = targetSize?.let { club.squad.size - it } ?: 0)
+    val remaining = club.squad.filter { it.preContract == null }
+    val leaving = surplus(remaining, expiring, excess = targetSize?.let { remaining.size - it } ?: 0)
     val renewed = expiring.filterNot { it.id in leaving }.map { player -> player.renewedByAi(seasonEnd, endedSeason, span) }
     val byId = renewed.associateBy { it.id }
     // Mantém a ordem do elenco: só troca o contrato de quem renovou.

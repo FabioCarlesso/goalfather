@@ -128,6 +128,11 @@ sealed interface TransferOfferResultDto {
         val minYears: Int,
         val maxYears: Int,
     ) : TransferOfferResultDto
+
+    /** Já assinou pré-contrato com outro clube (issue #141) — mesmo schema do mercado. */
+    @Serializable
+    @SerialName("PreContractSigned")
+    data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : TransferOfferResultDto
 }
 
 fun TransferOffer.toDto(): TransferOfferDto = TransferOfferDto(
@@ -170,4 +175,5 @@ fun OfferResult.Rejection.toDto(): TransferOfferResultDto = when (this) {
         refusal.minYears,
         refusal.maxYears,
     )
+    is OfferResult.PreContractSigned -> TransferOfferResultDto.PreContractSigned(playerId.value, preContract.toDto())
 }

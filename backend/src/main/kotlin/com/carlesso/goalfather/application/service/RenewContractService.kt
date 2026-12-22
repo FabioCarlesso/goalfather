@@ -42,6 +42,8 @@ class RenewContractService(
     private suspend fun attempt(clubId: ClubId, playerId: PlayerId, offer: ContractOffer): RenewalResult {
         val club = clubRepo.findById(clubId) ?: return RenewalResult.PlayerNotInSquad(playerId)
         val player = club.squad.firstOrNull { it.id == playerId } ?: return RenewalResult.PlayerNotInSquad(playerId)
+        // Assinou com outro clube (issue #141): a conversa acabou.
+        player.preContract?.let { return RenewalResult.PreContractSigned(playerId, it) }
         val today = leagueRepo.today()
 
         talks.cooldownUntil(playerId, clubId)

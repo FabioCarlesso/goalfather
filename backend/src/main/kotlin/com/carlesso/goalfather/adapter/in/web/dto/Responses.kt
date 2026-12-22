@@ -11,6 +11,7 @@ import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.Player
 import com.carlesso.goalfather.domain.model.Position
 import com.carlesso.goalfather.domain.model.Posture
+import com.carlesso.goalfather.domain.model.PreContract
 import com.carlesso.goalfather.domain.model.TrainingFocus
 import com.carlesso.goalfather.domain.model.leagueOf
 import com.carlesso.goalfather.domain.result.TransferResult
@@ -18,6 +19,7 @@ import com.carlesso.goalfather.domain.rules.DEFAULT_TICKET_PRICE_CENTS
 import com.carlesso.goalfather.domain.rules.MarketPage
 import com.carlesso.goalfather.domain.rules.RefusalReason
 import com.carlesso.goalfather.domain.rules.RegistrationLimit
+import com.carlesso.goalfather.domain.rules.canSignPreContract
 import com.carlesso.goalfather.domain.rules.competitionOf
 import com.carlesso.goalfather.domain.rules.isForeignAt
 import com.carlesso.goalfather.domain.rules.isInFinalSeason
@@ -121,7 +123,21 @@ data class ContractDto(
      */
     val releaseClause: Long? = null,
     val finalSeason: Boolean,
+    /** Pode assinar pré-contrato hoje (issue #141): faltam 180 dias ou menos, e ainda não assinou. */
+    val canSignPreContract: Boolean,
+    /** Pré-contrato já assinado (issue #141) — ausente quando não há. */
+    val preContract: PreContractDto? = null,
 )
+
+/** Pré-contrato como a API o descreve: com quem e a partir de quando. Os termos são só entre os dois. */
+@Serializable
+data class PreContractDto(
+    val clubId: Long,
+    val clubName: String,
+    val effectiveFrom: String,
+)
+
+fun PreContract.toDto(): PreContractDto = PreContractDto(toClubId.value, toClubName, effectiveFrom.toString())
 
 /** Suspensão como a API a descreve: com o nome da competição para a UI exibir. */
 @Serializable
@@ -238,6 +254,11 @@ sealed interface TransferResultDto {
         val minYears: Int,
         val maxYears: Int,
     ) : TransferResultDto
+
+    /** Já assinou pré-contrato (issue #141): não pode ir ao mercado. */
+    @Serializable
+    @SerialName("PreContractSigned")
+    data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : TransferResultDto
 }
 
 // ─── Mapeamento domínio → DTO ─────────────────────────────────────────────
@@ -301,6 +322,8 @@ fun Employment.UnderContract.toDto(
     end = end.toString(),
     releaseClause = releaseClause?.cents,
     finalSeason = today?.let { isInFinalSeason(it) } ?: false,
+    canSignPreContract = preContract == null && today != null && canSignPreContract(this, today),
+    preContract = preContract?.toDto(),
 )
 
 fun Lineup.toDto(): LineupDto = LineupDto(
@@ -402,4 +425,7 @@ fun TransferResult.toDto(competitions: List<GameCompetition> = emptyList(), toda
         minYears = refusal.minYears,
         maxYears = refusal.maxYears,
     )
+
+    is TransferResult.PreContractSigned ->
+        TransferResultDto.PreContractSigned(playerId = playerId.value, preContract = preContract.toDto())
 }

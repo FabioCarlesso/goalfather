@@ -1,5 +1,5 @@
 import { formatMoney } from '../domain/formatters'
-import { refusalMessage } from '../domain/contractOffers'
+import { preContractLabel, refusalMessage } from '../domain/contractOffers'
 import { registrationLimitMessage, windowClosedMessage } from '../domain/transferWindow'
 import type { TransferResult } from '../domain/types'
 
@@ -62,6 +62,13 @@ function feedbackOf(result: TransferResult): Feedback {
         color: 'border-amber-700/50 bg-amber-900/20 text-amber-200',
         title: 'Jogador recusou',
         body: refusalMessage(result),
+      }
+    // Pré-contrato assinado (issue #141): soltá-lo no mercado anularia o acordo.
+    case 'PreContractSigned':
+      return {
+        color: 'border-amber-700/50 bg-amber-900/20 text-amber-200',
+        title: 'Jogador comprometido',
+        body: `${preContractLabel(result.preContract)}. Ele não pode mais ser vendido.`,
       }
   }
 }

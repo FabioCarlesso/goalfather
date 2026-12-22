@@ -45,7 +45,7 @@ class PlayerEntity(
 
     /** Salário do CONTRATO (issue #136), em centavos; 0 para o livre. */
     @Column(name = "salary", nullable = false)
-    var salary: Int = 0,
+    var salary: Long = 0,
 
     /**
      * Contrato (issue #136): as três colunas descrevem o `UnderContract` do
@@ -60,6 +60,29 @@ class PlayerEntity(
 
     @Column(name = "release_clause")
     var releaseClause: Long? = null,
+
+    /**
+     * Pré-contrato com outro clube (issue #141, V29): clube de destino, termos
+     * aceitos e a data da mudança. Nulas juntas = não assinou; o mapper remonta
+     * o `PreContract` do domínio.
+     */
+    @Column(name = "pre_contract_club_id")
+    var preContractClubId: Long? = null,
+
+    @Column(name = "pre_contract_club_name")
+    var preContractClubName: String? = null,
+
+    @Column(name = "pre_contract_salary")
+    var preContractSalary: Long? = null,
+
+    @Column(name = "pre_contract_years")
+    var preContractYears: Int? = null,
+
+    @Column(name = "pre_contract_release_clause")
+    var preContractReleaseClause: Long? = null,
+
+    @Column(name = "pre_contract_from")
+    var preContractFrom: LocalDate? = null,
 
     @Column(name = "age", nullable = false)
     var age: Int = 25,
@@ -114,6 +137,12 @@ class PlayerEntity(
         contractStart = null
         contractEnd = null
         releaseClause = null
+        preContractClubId = null
+        preContractClubName = null
+        preContractSalary = null
+        preContractYears = null
+        preContractReleaseClause = null
+        preContractFrom = null
     }
 }
 

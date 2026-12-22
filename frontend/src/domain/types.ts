@@ -99,6 +99,10 @@ export type ContractOffer  = components['schemas']['ContractOffer']
 export type RefusalReason  = components['schemas']['RefusalReason']
 export type PlayerRefused  = components['schemas']['PlayerRefused']
 export type RenewalResult  = components['schemas']['RenewalResult']
+// Pré-contrato (issue #141).
+export type PreContract        = components['schemas']['PreContract']
+export type PreContractRequest = components['schemas']['PreContractRequest']
+export type PreContractResult  = components['schemas']['PreContractResult']
 
 // Auth (issue #18) + seleção de clube (issue #19)
 export type AuthUser        = components['schemas']['AuthUser']

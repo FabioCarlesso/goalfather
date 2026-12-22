@@ -32,11 +32,21 @@ sealed interface Employment {
         @Serializable(with = LocalDateSerializer::class) val start: LocalDate,
         @Serializable(with = LocalDateSerializer::class) val end: LocalDate,
         val releaseClause: Money? = null,
+        /**
+         * Pré-contrato assinado com OUTRO clube (issue #141), ou `null`. Mora
+         * dentro do contrato atual porque só existe enquanto ele existe: assinar
+         * um contrato novo (compra, transferência) nasce sem o acordo antigo, e o
+         * livre não tem como ter um. Default `null` = JSON gravado antes da issue.
+         */
+        val preContract: PreContract? = null,
     ) : Employment {
         init {
             require(end.isAfter(start)) { "contrato termina ($end) antes de começar ($start)" }
             require(!salary.isNegative) { "salário negativo: $salary" }
             require(releaseClause == null || releaseClause.isPositive) { "cláusula de rescisão deve ser positiva: $releaseClause" }
+            require(preContract == null || (preContract.toClubId != clubId && preContract.effectiveFrom.isAfter(end))) {
+                "pré-contrato precisa ser com outro clube e começar depois de $end: $preContract"
+            }
         }
     }
 
@@ -45,3 +55,21 @@ sealed interface Employment {
     @SerialName("FreeAgent")
     data object FreeAgent : Employment
 }
+
+/**
+ * Pré-contrato (issue #141): o jogador em fim de contrato já acertou com
+ * [toClubId] e muda para lá, sem taxa, em [effectiveFrom] — o primeiro dia de
+ * janela aberta do novo clube depois do término do contrato atual. Até lá,
+ * segue no elenco em que está.
+ *
+ * [toClubName] é uma foto do nome, como na `TransferOffer`: a tela do elenco
+ * mostra "Pré-contrato com X" sem buscar outro clube. [terms] é o que o jogador
+ * aceitou, assinado de fato na chegada.
+ */
+@Serializable
+data class PreContract(
+    val toClubId: ClubId,
+    val toClubName: String,
+    val terms: ContractOffer,
+    @Serializable(with = LocalDateSerializer::class) val effectiveFrom: LocalDate,
+)

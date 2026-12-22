@@ -1299,6 +1299,51 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
   # --- fim #138 ---
 
+  # --- #141 Pré-contrato ---
+  /api/clubs/{id}/pre-contracts:
+    post:
+      tags: [Market]
+      operationId: signPreContract
+      summary: Oferecer pré-contrato a um jogador em fim de contrato
+      description: |
+        Nos últimos 180 dias de contrato, o jogador pode acertar com outro
+        clube e sair sem taxa (issue #141). `{id}` é o clube que oferece; o
+        clube atual não opina. O jogador aceita ou recusa os termos pela mesma
+        regra da compra (issue #138). Aceitando (`Signed`), ele segue no elenco
+        atual e muda de clube em `effectiveFrom`: o primeiro dia de janela
+        aberta do comprador depois do término do contrato. Assinar não depende
+        de janela. Depois de assinado, o clube atual não o renova nem o vende a
+        terceiros. Só o dono do clube que oferece assina.
+      parameters:
+        - $ref: '#/components/parameters/ClubIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreContractRequest' }
+      responses:
+        '200':
+          description: Resultado (assinado ou erro de negócio)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreContractResult' }
+        '400':
+          description: Corpo malformado ou termos inválidos (`INVALID_CONTRACT_OFFER`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: O usuário não é dono do clube que oferece (`FORBIDDEN`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Um dos clubes não existe (`CLUB_NOT_FOUND`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  # --- fim #141 ---
+
   # --- #133 Navegação do mundo ---
   /api/competitions:
     get:
@@ -2314,6 +2359,7 @@ components:
         - $ref: '#/components/schemas/TransferWindowClosed'
         - $ref: '#/components/schemas/TransferLimitReached'
         - $ref: '#/components/schemas/PlayerRefused'
+        - $ref: '#/components/schemas/PreContractSigned'
       discriminator:
         propertyName: type
         mapping:
@@ -2325,6 +2371,7 @@ components:
           TransferWindowClosed: '#/components/schemas/TransferWindowClosed'
           TransferLimitReached: '#/components/schemas/TransferLimitReached'
           PlayerRefused:      '#/components/schemas/PlayerRefused'
+          PreContractSigned:  '#/components/schemas/PreContractSigned'
 
     TransferSuccess:
       type: object
@@ -2549,6 +2596,7 @@ components:
         - $ref: '#/components/schemas/TransferWindowClosed'
         - $ref: '#/components/schemas/TransferLimitReached'
         - $ref: '#/components/schemas/PlayerRefused'
+        - $ref: '#/components/schemas/PreContractSigned'
       discriminator:
         propertyName: type
         mapping:
@@ -2567,6 +2615,7 @@ components:
           TransferWindowClosed: '#/components/schemas/TransferWindowClosed'
           TransferLimitReached: '#/components/schemas/TransferLimitReached'
           PlayerRefused:      '#/components/schemas/PlayerRefused'
+          PreContractSigned:  '#/components/schemas/PreContractSigned'
 
     OfferSuccess:
       description: Comando aplicado — `offer` traz o estado novo da proposta.
@@ -4264,7 +4313,7 @@ components:
         temporadas (no máximo 3 para menor de 18) e termina sempre no fim de
         temporada da liga do clube — 31/12 no Brasil, 31/05 nas ligas
         europeias. Ao vencer, na virada daquela liga, o jogador sai livre.
-      required: [start, end, finalSeason]
+      required: [start, end, finalSeason, canSignPreContract]
       properties:
         start:
           type: string
@@ -4284,6 +4333,13 @@ components:
             No elenco de um clube da IA é a que vale lá (issue #140): a do
             contrato ou, sem ela, a padrão (3× o valor de contrato pleno na
             liga do clube). Proposta com esse valor contrata na hora.
+        canSignPreContract:
+          type: boolean
+          description: |
+            `true` quando o jogador pode assinar pré-contrato hoje (issue #141):
+            faltam 180 dias ou menos para o término e ele ainda não assinou.
+        preContract:
+          $ref: '#/components/schemas/PreContract'
         finalSeason:
           type: boolean
           description: |
@@ -4364,6 +4420,7 @@ components:
       oneOf:
         - $ref: '#/components/schemas/ContractRenewed'
         - $ref: '#/components/schemas/PlayerRefused'
+        - $ref: '#/components/schemas/PreContractSigned'
         - $ref: '#/components/schemas/TalksCoolingDown'
         - $ref: '#/components/schemas/PlayerNotAvailable'
         - $ref: '#/components/schemas/TransferConflict'
@@ -4372,9 +4429,92 @@ components:
         mapping:
           Renewed:            '#/components/schemas/ContractRenewed'
           PlayerRefused:      '#/components/schemas/PlayerRefused'
+          PreContractSigned:  '#/components/schemas/PreContractSigned'
           TalksCoolingDown:   '#/components/schemas/TalksCoolingDown'
           PlayerNotAvailable: '#/components/schemas/PlayerNotAvailable'
           Conflict:           '#/components/schemas/TransferConflict'
+
+    # --- #141 Pré-contrato ---
+    PreContract:
+      type: object
+      description: |
+        Pré-contrato assinado (issue #141): com quem e a partir de quando. Os
+        termos ficam entre o jogador e o novo clube.
+      required: [clubId, clubName, effectiveFrom]
+      properties:
+        clubId:   { type: integer, format: int64 }
+        clubName: { type: string }
+        effectiveFrom:
+          type: string
+          format: date
+          description: O dia em que ele muda de clube — sempre dentro de uma janela do novo clube
+          example: '2027-01-04'
+
+    PreContractRequest:
+      type: object
+      required: [currentClubId, playerId, contract]
+      properties:
+        currentClubId: { type: integer, format: int64, description: Clube em que o jogador está hoje }
+        playerId:      { type: integer, format: int64 }
+        contract:      { $ref: '#/components/schemas/ContractOffer' }
+
+    PreContractResult:
+      description: |
+        Resultado da oferta de pré-contrato (issue #141). Discriminado por
+        `type` — o frontend usa `switch (result.type)` exaustivo.
+        `TransferWindowClosed` só acontece quando a federação do comprador não
+        tem calendário de janelas (sem `nextOpens`).
+      oneOf:
+        - $ref: '#/components/schemas/PreContractAccepted'
+        - $ref: '#/components/schemas/PreContractTooEarly'
+        - $ref: '#/components/schemas/PreContractSigned'
+        - $ref: '#/components/schemas/PlayerRefused'
+        - $ref: '#/components/schemas/PlayerNotAvailable'
+        - $ref: '#/components/schemas/SquadFull'
+        - $ref: '#/components/schemas/SellerSquadInvalid'
+        - $ref: '#/components/schemas/TransferWindowClosed'
+        - $ref: '#/components/schemas/TransferConflict'
+      discriminator:
+        propertyName: type
+        mapping:
+          Signed:               '#/components/schemas/PreContractAccepted'
+          TooEarly:             '#/components/schemas/PreContractTooEarly'
+          PreContractSigned:    '#/components/schemas/PreContractSigned'
+          PlayerRefused:        '#/components/schemas/PlayerRefused'
+          PlayerNotAvailable:   '#/components/schemas/PlayerNotAvailable'
+          SquadFull:            '#/components/schemas/SquadFull'
+          SellerSquadInvalid:   '#/components/schemas/SellerSquadInvalid'
+          TransferWindowClosed: '#/components/schemas/TransferWindowClosed'
+          Conflict:             '#/components/schemas/TransferConflict'
+
+    PreContractAccepted:
+      description: Assinado — `player` segue no clube atual, com `contract.preContract` preenchido.
+      type: object
+      required: [type, player]
+      properties:
+        type:   { type: string, enum: [Signed] }
+        player: { $ref: '#/components/schemas/Player' }
+
+    PreContractTooEarly:
+      description: Faltam mais de 180 dias para o término do contrato.
+      type: object
+      required: [type, playerId, eligibleFrom]
+      properties:
+        type:         { type: string, enum: [TooEarly] }
+        playerId:     { type: integer, format: int64 }
+        eligibleFrom: { type: string, format: date, description: Primeiro dia em que ele pode assinar }
+
+    PreContractSigned:
+      description: |
+        O jogador já assinou pré-contrato (issue #141): não renova, não é
+        vendido a terceiros nem assina com mais ninguém.
+      type: object
+      required: [type, playerId, preContract]
+      properties:
+        type:        { type: string, enum: [PreContractSigned] }
+        playerId:    { type: integer, format: int64 }
+        preContract: { $ref: '#/components/schemas/PreContract' }
+    # --- fim #141 ---
 
     ContractRenewed:
       description: Contrato novo assinado — `player` traz o contrato e o salário novos.

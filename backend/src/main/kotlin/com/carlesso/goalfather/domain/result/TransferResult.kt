@@ -5,6 +5,7 @@ import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.Player
 import com.carlesso.goalfather.domain.model.PlayerId
+import com.carlesso.goalfather.domain.model.PreContract
 import com.carlesso.goalfather.domain.rules.PlayerResponse
 import com.carlesso.goalfather.domain.rules.RegistrationLimit
 import com.carlesso.goalfather.domain.serialization.LocalDateSerializer
@@ -73,4 +74,12 @@ sealed interface TransferResult {
     @Serializable
     @SerialName("PlayerRefused")
     data class PlayerRefused(val playerId: PlayerId, val refusal: PlayerResponse.Refuses) : TransferResult
+
+    /**
+     * Venda rápida de quem já assinou pré-contrato (issue #141): soltá-lo no
+     * mercado anularia o acordo com o outro clube.
+     */
+    @Serializable
+    @SerialName("PreContractSigned")
+    data class PreContractSigned(val playerId: PlayerId, val preContract: PreContract) : TransferResult
 }

@@ -4,6 +4,7 @@ import com.carlesso.goalfather.application.metrics.GoalfatherMetrics
 import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.`in`.NationalTeamClock
 import com.carlesso.goalfather.application.port.`in`.PlayRoundUseCase
+import com.carlesso.goalfather.application.port.`in`.PreContractClock
 import com.carlesso.goalfather.application.port.out.ClubClaimRepository
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
@@ -216,6 +217,8 @@ class PlayRoundService(
     // Clube da IA como vendedor (issue #140): responde às propostas pendentes
     // a cada virada de encaixe. Default sem decisões para os testes à mão.
     private val aiSellers: AiSellerDesk = AiSellerDesk.NONE,
+    // Mudança de clube de quem assinou pré-contrato (issue #141).
+    private val preContracts: PreContractClock = PreContractClock.NONE,
 ) : PlayRoundUseCase {
 
     private val simulationTimer: Timer = meterRegistry.timer(GoalfatherMetrics.ROUND_SIMULATION)
@@ -540,6 +543,11 @@ class PlayRoundService(
         // devolve os convocados. Depois do agendamento, pelo mesmo motivo das
         // propostas abaixo: uma falha aqui não pode travar o calendário.
         nextMatchday?.let { next -> secondaryEffect("national_teams") { nationalTeams.advance(round.matchday, next) } }
+
+        // Pré-contratos (issue #141): quem chegou à data muda de clube. Depois
+        // da virada (a tabela nova já existe para o contrato novo) e ANTES das
+        // propostas: a pendente por quem acabou de sair expira neste encaixe.
+        nextMatchday?.let { next -> secondaryEffect("pre_contracts") { preContracts.complete(next.date) } }
 
         // Prazo das propostas entre técnicos (issue #63): uma rodada a menos
         // para cada pendente, e quem chega a zero expira. Aqui, depois do claim

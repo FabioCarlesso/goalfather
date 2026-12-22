@@ -14,6 +14,7 @@ import com.carlesso.goalfather.domain.result.OfferResult
 import com.carlesso.goalfather.domain.result.TransferResult
 import com.carlesso.goalfather.domain.rules.TransferBlock
 import com.carlesso.goalfather.domain.rules.WindowStatus
+import com.carlesso.goalfather.domain.rules.preContractStart
 import com.carlesso.goalfather.domain.rules.registrationBlocker
 import com.carlesso.goalfather.domain.rules.windowBlocker
 import com.carlesso.goalfather.domain.rules.windowStatus
@@ -54,6 +55,16 @@ class TransferWindowGuard(
     suspend fun saleBlocker(seller: Club): TransferBlock? {
         val date = today() ?: return null
         return windowBlocker(seller.country.code, origin = null, date = date, windows = windows.findAll())
+    }
+
+    /**
+     * Quando [buyer] poderá registrar quem vem de [origin] com contrato até
+     * [contractEnd] (pré-contrato, issue #141). `null` = nunca: a federação não
+     * tem calendário. Sem relógio, o dia seguinte ao término.
+     */
+    suspend fun preContractStart(buyer: Club, origin: CountryCode, contractEnd: LocalDate): LocalDate? {
+        if (today() == null) return contractEnd.plusDays(1)
+        return preContractStart(contractEnd, buyer.country.code, origin, windows.findAll())
     }
 
     /** Anota o registro de [playerId] em [clubId] na data do relógio — conta para o limite. */

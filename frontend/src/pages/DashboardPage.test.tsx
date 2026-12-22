@@ -68,6 +68,21 @@ describe('DashboardPage', () => {
     )
   })
 
+  it('quem assinou pré-contrato não pode ser renovado nem vendido (issue #141)', async () => {
+    const club = state.clubs[1]!
+    const target = club.squad[0]!
+    const contract = {
+      start: '2026-01-01', end: '2026-12-31', finalSeason: true, canSignPreContract: false,
+      preContract: { clubId: 2, clubName: 'Palmeiras', effectiveFrom: '2027-01-04' },
+    }
+    state.clubs[1] = { ...club, squad: club.squad.map((p) => (p.id === target.id ? { ...p, contract } : p)) }
+    renderDashboard('/dashboard/elenco')
+
+    expect(await screen.findByText('Pré-contrato com Palmeiras a partir de 04/01/2027')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `Renovar ${target.name}` })).toBeDisabled()
+    expect(screen.getByRole('button', { name: `Vender ${target.name}` })).toBeDisabled()
+  })
+
   it('lista o elenco com posições abreviadas e forma física (issues #54, #107)', async () => {
     renderDashboard('/dashboard/elenco')
     await clubHeading()

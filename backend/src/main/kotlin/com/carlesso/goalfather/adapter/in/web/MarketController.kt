@@ -129,6 +129,7 @@ class MarketController(
             is TransferResult.TransferLimitReached -> "limit_reached"
             // Termos pessoais recusados pelo livre (issue #138).
             is TransferResult.PlayerRefused -> "player_refused"
+            is TransferResult.PreContractSigned -> "pre_contract_signed"
         }
         meterRegistry.counter(GoalfatherMetrics.MARKET_TRANSFERS, GoalfatherMetrics.TAG_RESULT, outcome)
             .increment()

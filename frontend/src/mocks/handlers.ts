@@ -80,6 +80,7 @@ import { boardStatusOf, forNewManager } from './board'
 import { worldNavigationHandlers } from './worldNavigation'
 import { advanceOffer, closedOfferResult, isOpen, offerBlocker, OFFER_DEADLINE_SLOTS } from './offers'
 import { registrationBlocker, windowBlocker, windowStatus } from './transferWindows'
+import { canSignPreContract, duePreContracts, preContractBlocker, preContractStart } from './preContracts'
 import type {
   TransferResult,
   TransferWindowStatus,
@@ -104,6 +105,8 @@ import type {
   Player,
   ContractOffer,
   PlayerRefused,
+  PreContractRequest,
+  PreContractResult,
   RenewalResult,
 } from '../domain/types'
 import { isStreamSpeed } from '../domain/streamSpeed'
@@ -184,6 +187,7 @@ const toClubResponse = (club: StoredClub): Club => ({
           contract: {
             ...p.contract,
             finalSeason: isInFinalSeason(p.contract, state.currentRound.matchday.date),
+            canSignPreContract: !p.contract.preContract && canSignPreContract(p.contract, state.currentRound.matchday.date),
             ...withClause(releaseClauseOf(p, club.ownerId == null, leagueOf(club.id).strength)),
           },
         }
@@ -441,6 +445,25 @@ const signedWith = (player: Player, club: StoredClub, offer: ContractOffer): Pla
     ...(offer.releaseClause ? { releaseClause: offer.releaseClause } : {}),
   },
 })
+
+/**
+ * Quem chegou à data do pré-contrato muda de clube, sem taxa (issue #141) —
+ * espelha `PreContractService.complete`.
+ */
+function completePreContracts(): void {
+  for (const from of Object.values(state.clubs)) {
+    for (const player of duePreContracts(from.squad, today())) {
+      const to = loadClub(player.contract!.preContract!.clubId)
+      const terms = state.preContractTerms[player.id]
+      if (!to || !terms) continue
+      const current = state.clubs[from.id]!
+      state.clubs[from.id] = { ...current, squad: current.squad.filter((p) => p.id !== player.id) }
+      state.clubs[to.id] = { ...to, squad: [...to.squad, signedWith(player, to, terms)] }
+      delete state.preContractTerms[player.id]
+      recordRegistration(player.id)
+    }
+  }
+}
 
 export const handlers = [
 
@@ -845,6 +868,10 @@ export const handlers = [
         { type: 'PlayerNotAvailable', playerId: body.playerId } satisfies TransferResult,
       )
     }
+    const preContract = player.contract?.preContract
+    if (preContract) {
+      return HttpResponse.json({ type: 'PreContractSigned', playerId: player.id, preContract } satisfies TransferResult)
+    }
     // Venda rápida só na janela do vendedor (issue #137).
     const windowBlock = windowBlocker(club.country.code, null, today())
     if (windowBlock) return HttpResponse.json(windowBlock satisfies TransferResult)
@@ -878,6 +905,12 @@ export const handlers = [
     const player = club.squad.find((p) => p.id === playerId)
     if (!player) return HttpResponse.json({ type: 'PlayerNotAvailable', playerId } satisfies RenewalResult)
 
+    // Já assinou com outro clube (issue #141): não renova mais.
+    const preContract = player.contract?.preContract
+    if (preContract) {
+      return HttpResponse.json({ type: 'PreContractSigned', playerId, preContract } satisfies RenewalResult)
+    }
+
     const talksKey = `${playerId}:${club.id}`
     const coolingUntil = state.contractTalks[talksKey]
     if (coolingUntil && today() < coolingUntil) {
@@ -895,6 +928,41 @@ export const handlers = [
     state.clubs[club.id] = updated
     const response = toClubResponse(updated).squad.find((p) => p.id === playerId)!
     return HttpResponse.json({ type: 'Renewed', player: response } satisfies RenewalResult)
+  }),
+
+  // ─── signPreContract (issue #141) ─────────────────────────────────────
+  // Espelha `PreContractService.sign`: `:id` é o clube que oferece.
+  http.post('/api/clubs/:id/pre-contracts', async ({ params, request }) => {
+    await delay(SIMULATED_LATENCY_MS)
+    const body = (await request.json()) as PreContractRequest
+    const { playerId } = body
+    const buyer = loadClub(Number(params.id))
+    if (!buyer) return HttpResponse.json(notFound(`Clube ${params.id} não encontrado`), { status: 404 })
+    if (buyer.ownerId !== requesterOf(request)) return HttpResponse.json(forbidden(), { status: 403 })
+    const current = loadClub(body.currentClubId)
+    if (!current) return HttpResponse.json(notFound(`Clube ${body.currentClubId} não encontrado`), { status: 404 })
+
+    const incoming = Object.values(state.clubs)
+      .flatMap((c) => c.squad)
+      .filter((p) => p.contract?.preContract?.clubId === buyer.id).length
+    const blocker = preContractBlocker(buyer, current, playerId, incoming, today())
+    if (blocker) return HttpResponse.json(blocker satisfies PreContractResult)
+    const player = current.squad.find((p) => p.id === playerId)!
+    const contract = player.contract!
+    const effectiveFrom = preContractStart(contract.end, buyer.country.code, current.country.code)
+    if (!effectiveFrom) return HttpResponse.json({ type: 'TransferWindowClosed' } satisfies PreContractResult)
+    const refusal = playerResponseOf(player, body.contract, statureOf(buyer), statureOf(current))
+    if (refusal) return HttpResponse.json(refused(playerId, refusal) satisfies PreContractResult)
+
+    const committed: Player = {
+      ...player,
+      contract: { ...contract, preContract: { clubId: buyer.id, clubName: buyer.name, effectiveFrom } },
+    }
+    const updated: StoredClub = { ...current, squad: current.squad.map((p) => (p.id === playerId ? committed : p)) }
+    state.clubs[current.id] = updated
+    state.preContractTerms[playerId] = body.contract
+    const response = toClubResponse(updated).squad.find((p) => p.id === playerId)!
+    return HttpResponse.json({ type: 'Signed', player: response } satisfies PreContractResult)
   }),
 
   // ─── listClubOffers (issue #63) ───────────────────────────────────────
@@ -1450,6 +1518,9 @@ export const handlers = [
         // Avança para a próxima rodada (cliente busca via getCurrentRound depois)
         state.currentRound = state.nextRound()
       }
+
+      // Pré-contratos (issue #141): quem chegou à data muda de clube, antes das propostas.
+      completePreContracts()
 
       // Prazo das propostas entre técnicos (issue #63), DEPOIS de avançar o
       // calendário, como no backend (revisão do PR #94); quem perdeu o jogador

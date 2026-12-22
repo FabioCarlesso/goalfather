@@ -5,12 +5,14 @@ import com.carlesso.goalfather.adapter.out.persistence.entity.PositionEnum
 import com.carlesso.goalfather.domain.model.Availability
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.CompetitionId
+import com.carlesso.goalfather.domain.model.ContractOffer
 import com.carlesso.goalfather.domain.model.CountryCode
 import com.carlesso.goalfather.domain.model.Employment
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.Player
 import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.model.Position
+import com.carlesso.goalfather.domain.model.PreContract
 import com.carlesso.goalfather.domain.model.Suspension
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -82,10 +84,17 @@ fun Player.toEntity(clubId: Long? = null): PlayerEntity = PlayerEntity(
     // linha é de livre, e um contrato sem clube não volta do banco. O `clubId`
     // da linha é o do vínculo — é ele que o mapper de leitura devolve ao
     // `UnderContract`.
-    salary = (contract?.takeIf { clubId != null }?.salary ?: Money.ZERO).cents.let(Math::toIntExact),
+    salary = (contract?.takeIf { clubId != null }?.salary ?: Money.ZERO).cents,
     contractStart = contract?.takeIf { clubId != null }?.start,
     contractEnd = contract?.takeIf { clubId != null }?.end,
     releaseClause = contract?.takeIf { clubId != null }?.releaseClause?.cents,
+    // Pré-contrato (issue #141): faz parte do contrato, então segue a mesma regra.
+    preContractClubId = preContract?.takeIf { clubId != null }?.toClubId?.value,
+    preContractClubName = preContract?.takeIf { clubId != null }?.toClubName,
+    preContractSalary = preContract?.takeIf { clubId != null }?.terms?.salary?.cents,
+    preContractYears = preContract?.takeIf { clubId != null }?.terms?.years,
+    preContractReleaseClause = preContract?.takeIf { clubId != null }?.terms?.releaseClause?.cents,
+    preContractFrom = preContract?.takeIf { clubId != null }?.effectiveFrom,
     disciplineJson = PlayerDisciplineRecord(
         pendingYellows = pendingYellows.mapKeys { (id, _) -> id.value },
         suspensions = suspensions.map { SuspensionRecord(it.competitionId.value, it.matchesLeft) },
@@ -140,10 +149,26 @@ private fun PlayerEntity.employment(): Employment {
     val end = contractEnd?.takeIf { it.isAfter(start) } ?: maxOf(LEGACY_CONTRACT_END, start.plusYears(1))
     return Employment.UnderContract(
         clubId = ClubId(club),
-        salary = Money(salary.toLong().coerceAtLeast(0)),
+        salary = Money(salary.coerceAtLeast(0)),
         start = start,
         end = end,
         releaseClause = releaseClause?.takeIf { it > 0 }?.let(::Money),
+        // `takeIf`: linha incoerente perde o pré-contrato, não derruba a leitura.
+        preContract = preContract()?.takeIf { it.toClubId.value != club && it.effectiveFrom.isAfter(end) },
+    )
+}
+
+/** Colunas → [PreContract] (issue #141). Qualquer uma das obrigatórias nula = não assinou. */
+private fun PlayerEntity.preContract(): PreContract? {
+    return PreContract(
+        toClubId = ClubId(preContractClubId ?: return null),
+        toClubName = preContractClubName ?: return null,
+        terms = ContractOffer(
+            salary = Money(preContractSalary ?: return null),
+            years = preContractYears ?: return null,
+            releaseClause = preContractReleaseClause?.let(::Money),
+        ),
+        effectiveFrom = preContractFrom ?: return null,
     )
 }
 

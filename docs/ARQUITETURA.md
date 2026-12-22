@@ -2002,6 +2002,61 @@ nunca vende para ficar com menos de 11 ou sem goleiro.
   humano que fixou cláusula também transfere na hora. A IA comprando dos
   humanos é a #143.
 
+#### 9.7 Pré-contrato — issue #141
+
+Nos últimos 180 dias de contrato o jogador pode acertar com outro clube e sair
+de graça. O clube atual não opina: pode renovar **antes** da assinatura, nunca
+depois.
+
+- **Mora no contrato.** `Employment.UnderContract.preContract: PreContract?`
+  (`toClubId`, `toClubName`, `terms`, `effectiveFrom`). Só existe enquanto o
+  contrato atual existe, e um contrato novo nasce sem ele. A assinatura grava o
+  elenco do clube ATUAL, sob o mesmo lock otimista da renovação e da venda: de
+  duas ações simultâneas só uma passa, e a outra relê e encontra o jogador
+  comprometido (ou renovado). Uma tabela própria exigiria coordenar duas
+  travas.
+- **Regras puras** (`domain/rules/PreContractRules.kt`). `canSignPreContract`
+  é o prazo (`today in end−180d..end`). `preContractBlocker` junta o resto: já
+  assinado, elenco do comprador projetado para a data da mudança (contratos que
+  vencem até lá saem, pré-contratos já assinados entram, teto de 25) e o elenco
+  mínimo do clube da IA, que não repõe quem perde (#143). O técnico humano
+  responde pelo próprio elenco. Os termos passam pela mesma `playerResponse` da
+  compra (#138).
+- **A data de início (decisão da issue).** Assinar não depende de janela.
+  `preContractStart` = o primeiro dia, depois do término, em que a janela do
+  comprador aceita um registro vindo do país de origem. A data cai numa janela
+  por construção, em vez de a assinatura ser recusada por azar de calendário.
+  No Brasil são dias (31/12 → 04/01); de um europeu que termina em 31/05 para
+  um brasileiro, espera julho. Federação sem calendário: `TransferWindowClosed`
+  sem data.
+- **Até a data ele fica onde está.** Na virada, `contractTurnover` não libera
+  nem renova quem assinou, e o alvo de tamanho da IA não o conta: a vaga já é
+  de um garoto da base. Ele joga (e treina) pelo clube antigo nesse intervalo.
+- **A mudança anda com o relógio.** O port `PreContractClock` (`fun interface`,
+  como o `AiSellerDesk`) roda no efeito secundário `pre_contracts`, com a data
+  em que o jogo entra, depois da virada e antes do prazo das propostas (a
+  pendente por quem saiu expira no mesmo encaixe). `complete` lê tudo do
+  estado gravado: o que falhar num encaixe é refeito no seguinte. Os dois
+  elencos são gravados numa transação só, em ordem de id
+  (`PreContractTransaction`). Sem taxa; conta como registro na janela (#137).
+  Comprador que encheu o elenco entre a assinatura e a chegada recebe o
+  jogador assim mesmo: o acordo já estava feito. Quem se aposenta na virada
+  leva o pré-contrato junto.
+- **Depois de assinado.** Renovação, venda rápida e proposta de terceiros
+  devolvem `PreContractSigned`. O próprio clube de destino ainda pode comprar e
+  antecipar a chegada, o que substitui o pré-contrato.
+- **Persistência.** `V29__pre_contracts.sql`: seis colunas anuláveis em
+  `players`. A mesma migration passa `players.salary` de `INT` para `BIGINT`:
+  o salário oferecível vai a US$ 100 milhões (#138) e `INT` em centavos parava
+  em US$ 21,4 milhões. Num pré-contrato, a falha só apareceria na chegada.
+- **API e UI.** `POST /api/clubs/{id}/pre-contracts` (`{id}` é quem oferece) →
+  `PreContractResult`. O `Contract` ganhou `canSignPreContract` e `preContract`
+  (com quem e desde quando; os termos não são expostos). Badges no
+  `ContractInfo`, botão "Pré-contrato" na página do clube, e Renovar/Vender
+  desabilitados para quem já assinou.
+- **Cortes.** A IA oferecendo pré-contratos fica para a #143, como a issue
+  permite: precisa das mesmas prioridades de elenco da compra ativa.
+
 ---
 
 ## 9. Stack consolidada

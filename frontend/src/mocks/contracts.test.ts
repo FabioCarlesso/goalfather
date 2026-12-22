@@ -22,7 +22,7 @@ const player = (id: number, end: string, age = 25): Player => ({
   stamina: 100, salary: 10_000_00, age, goals: 0, yellowCards: 0, redCards: 0,
   availability: { type: 'Available' }, suspensions: [], star: false,
   nationality: { code: 'BRA', name: 'Brasil', confederation: 'CONMEBOL', flag: '🇧🇷' },
-  contract: { start: '2024-01-01', end, finalSeason: false },
+  contract: { start: '2024-01-01', end, finalSeason: false, canSignPreContract: false },
 })
 
 describe('contratos do mock', () => {

@@ -8,6 +8,7 @@ import com.carlesso.goalfather.test.InMemoryCatalogRepository
 import com.carlesso.goalfather.test.leagueMatch
 import com.carlesso.goalfather.test.testStandings
 import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
+import com.carlesso.goalfather.application.port.`in`.PreContractClock
 import com.carlesso.goalfather.application.port.out.ClubClaimRepository
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
@@ -1195,10 +1196,12 @@ class PlayRoundServiceTest {
         coEvery { leagueRepo.finishRound(any()) } returns true
         coEvery { leagueRepo.saveStandings(any()) } just Runs
         val decided = mutableListOf<Matchday>()
+        val moved = mutableListOf<LocalDate>()
         val withAi = PlayRoundService(
             clubRepo, leagueRepo, readinessRepo, marketRepo, playerRepo, historyRepo, cupRepo, claimRepo, offerRepo,
             InMemoryCatalogRepository(),
             aiSellers = AiSellerDesk { decided += it },
+            preContracts = PreContractClock { moved += it },
         )
 
         withAi.stream(md(1)).toList()
@@ -1207,6 +1210,8 @@ class PlayRoundServiceTest {
         withAi.stream(md(1)).toList()
 
         assertEquals(listOf(md(1)), decided)
+        // O pré-contrato anda com a data em que o jogo ENTRA (issue #141), também uma vez.
+        assertTrue(moved.single() > md(1).date)
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.OfferId
 import com.carlesso.goalfather.domain.model.OfferStatus
 import com.carlesso.goalfather.domain.model.PlayerId
+import com.carlesso.goalfather.domain.model.PreContract
 import com.carlesso.goalfather.domain.model.TransferOffer
 import com.carlesso.goalfather.domain.rules.PlayerResponse
 import com.carlesso.goalfather.domain.rules.RegistrationLimit
@@ -104,4 +105,7 @@ sealed interface OfferResult {
      * transfere ninguém.
      */
     data class PlayerRefused(val playerId: PlayerId, val refusal: PlayerResponse.Refuses) : Rejection
+
+    /** Ele já assinou pré-contrato com um TERCEIRO clube (issue #141): ninguém mais o compra. */
+    data class PreContractSigned(val playerId: PlayerId, val preContract: PreContract) : Rejection
 }

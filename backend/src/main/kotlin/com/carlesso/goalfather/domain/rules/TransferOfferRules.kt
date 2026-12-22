@@ -81,11 +81,17 @@ fun offerBlocker(
     amount: Money,
     maxSquadSize: Int = MAX_SQUAD_SIZE,
 ): OfferResult.Rejection? {
-    val inSellerSquad = seller.squad.any { it.id == playerId }
-    val violation = squadViolationAfterSale(seller.squad, playerId)
+    val target = seller.squad.firstOrNull { it.id == playerId }
+    // O próprio clube do pré-contrato pode antecipar a chegada pagando a taxa.
+    val signedElsewhere = target?.preContract?.takeIf { it.toClubId != buyer.id }
+    // Quem já assinou pré-contrato está de saída (issue #141): não conta para o
+    // elenco mínimo da IA, que não repõe ninguém.
+    val lasting = seller.squad.filter { seller.ownerId != null || it.preContract == null || it.id == playerId }
+    val violation = squadViolationAfterSale(lasting, playerId)
     return when {
         amount < MIN_OFFER_CENTS -> OfferResult.InvalidAmount(minimum = MIN_OFFER_CENTS)
-        buyer.id == seller.id || !inSellerSquad -> OfferResult.PlayerNotAvailable(playerId)
+        buyer.id == seller.id || target == null -> OfferResult.PlayerNotAvailable(playerId)
+        signedElsewhere != null -> OfferResult.PreContractSigned(playerId, signedElsewhere)
         buyer.ownerId == null -> OfferResult.BuyerNotHuman(buyer.id)
         buyer.cash < amount -> OfferResult.InsufficientFunds(available = buyer.cash, required = amount)
         buyer.squad.size >= maxSquadSize -> OfferResult.SquadFull(maxSize = maxSquadSize)
