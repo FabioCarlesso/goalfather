@@ -10,8 +10,9 @@ import com.carlesso.goalfather.domain.result.OfferResult
 import kotlinx.serialization.Serializable
 
 /**
- * Regras das propostas entre técnicos humanos (issue #63). Funções PURAS,
- * testáveis sem Spring — o use case só busca os clubes e grava o desfecho.
+ * Regras das propostas de transferência (issue #63; vendedor da IA desde a
+ * #140). Funções PURAS, testáveis sem Spring — o use case só busca os
+ * clubes e grava o desfecho.
  */
 
 /** Encaixes jogados que o vendedor tem para responder antes de a proposta expirar (issue #125). */
@@ -60,12 +61,15 @@ fun squadViolationAfterSale(squad: List<Player>, playerId: PlayerId): SquadViola
 
 /**
  * Primeiro motivo de negócio que impede [buyer] de levar [playerId] de
- * [seller] por [amount], ou `null` se a transferência pode acontecer. Os dois
- * lados precisam ter técnico humano: proposta é negociação entre técnicos.
+ * [seller] por [amount], ou `null` se a transferência pode acontecer. Quem
+ * propõe precisa ter técnico humano; o vendedor pode ser de outro técnico ou
+ * da IA (issue #140), que responde na virada do encaixe.
  *
  * Roda DUAS vezes na vida de uma proposta: ao criar (feedback imediato ao
- * comprador) e ao aceitar — a checagem que vale, porque entre uma e outra o
- * caixa do comprador e o elenco dos dois clubes podem ter mudado.
+ * comprador) e ao fechar o acordo — a checagem que vale, porque entre uma e
+ * outra o caixa do comprador e o elenco dos dois clubes podem ter mudado. É
+ * também o que garante que o clube da IA nunca vende para ficar com elenco
+ * inválido ([squadViolationAfterSale]).
  *
  * A ordem é a de quem lê a mensagem: primeiro o que invalida a proposta em si
  * (valor, jogador, vendedor), depois o lado do comprador, por fim o do vendedor.
@@ -82,7 +86,6 @@ fun offerBlocker(
     return when {
         amount < MIN_OFFER_CENTS -> OfferResult.InvalidAmount(minimum = MIN_OFFER_CENTS)
         buyer.id == seller.id || !inSellerSquad -> OfferResult.PlayerNotAvailable(playerId)
-        seller.ownerId == null -> OfferResult.SellerNotHuman(seller.id)
         buyer.ownerId == null -> OfferResult.BuyerNotHuman(buyer.id)
         buyer.cash < amount -> OfferResult.InsufficientFunds(available = buyer.cash, required = amount)
         buyer.squad.size >= maxSquadSize -> OfferResult.SquadFull(maxSize = maxSquadSize)

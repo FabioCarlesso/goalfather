@@ -1,5 +1,6 @@
 package com.carlesso.goalfather.config
 
+import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.`in`.BoardUseCase
 import com.carlesso.goalfather.application.port.`in`.CalendarUseCase
 import com.carlesso.goalfather.application.port.`in`.ContinentalUseCase
@@ -19,7 +20,6 @@ import com.carlesso.goalfather.application.port.`in`.SellPlayerUseCase
 import com.carlesso.goalfather.application.port.`in`.SetTicketPriceUseCase
 import com.carlesso.goalfather.application.port.`in`.SetTrainingFocusUseCase
 import com.carlesso.goalfather.application.port.`in`.StreamMatchUseCase
-import com.carlesso.goalfather.application.port.`in`.TransferOfferUseCase
 import com.carlesso.goalfather.application.port.`in`.TransferWindowUseCase
 import com.carlesso.goalfather.application.port.`in`.TreatSquadUseCase
 import com.carlesso.goalfather.application.port.`in`.WorldOnboardingUseCase
@@ -190,6 +190,8 @@ class BeanConfig {
         nationalTeams: NationalTeamClock,
         // Janelas de transferência (issue #137): propostas expiram quando fecham.
         transferWindows: TransferWindowGuard,
+        // Clube da IA responde às propostas na virada (issue #140).
+        aiSellers: AiSellerDesk,
     ): PlayRoundUseCase = PlayRoundService(
         clubRepo,
         leagueRepo,
@@ -207,6 +209,7 @@ class BeanConfig {
         continentalRepo = continentalRepo,
         nationalTeams = nationalTeams,
         transferWindows = transferWindows,
+        aiSellers = aiSellers,
     )
 
     /**
@@ -216,15 +219,21 @@ class BeanConfig {
     @Bean
     fun roundFinalizationGate(): RoundFinalizationGate = RoundFinalizationGate()
 
-    /** Propostas de transferência entre técnicos humanos (issue #63). */
+    /**
+     * Propostas de transferência (issue #63) e a mesa do vendedor da IA (issue
+     * #140). O tipo de retorno é a classe CONCRETA de propósito: um bean só,
+     * que o Spring injeta tanto onde se pede `TransferOfferUseCase` (o
+     * controller) quanto onde se pede `AiSellerDesk` (o `PlayRoundService`).
+     * Dois `@Bean` da mesma instância deixariam a injeção ambígua.
+     */
     @Bean
-    fun transferOfferUseCase(
+    fun transferOfferService(
         offerRepo: TransferOfferRepository,
         clubRepo: ClubRepository,
         leagueRepo: LeagueRepository,
         catalogRepo: CompetitionCatalogRepository,
         windows: TransferWindowGuard,
-    ): TransferOfferUseCase = TransferOfferService(offerRepo, clubRepo, leagueRepo, catalogRepo, windows)
+    ): TransferOfferService = TransferOfferService(offerRepo, clubRepo, leagueRepo, catalogRepo, windows)
 
     /** Renovação de contrato com o jogador do próprio elenco (issue #138). */
     @Bean

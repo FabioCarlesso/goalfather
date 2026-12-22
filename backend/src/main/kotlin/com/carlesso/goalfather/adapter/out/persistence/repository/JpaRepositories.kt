@@ -209,7 +209,7 @@ interface TransferOfferJpaRepository : JpaRepository<TransferOfferEntity, Long> 
     @Query(
         "select o from TransferOfferEntity o " +
             "where (o.buyerClubId = :clubId or o.sellerClubId = :clubId) " +
-            "and o.status = '${TransferOfferEntity.PENDING}' order by o.id desc",
+            "and o.status in ${TransferOfferEntity.OPEN_STATUSES} order by o.id desc",
     )
     fun findPendingByClub(@Param("clubId") clubId: Long): List<TransferOfferEntity>
 
@@ -217,17 +217,20 @@ interface TransferOfferJpaRepository : JpaRepository<TransferOfferEntity, Long> 
     @Query(
         "select o from TransferOfferEntity o " +
             "where (o.buyerClubId = :clubId or o.sellerClubId = :clubId) " +
-            "and o.status <> '${TransferOfferEntity.PENDING}' order by o.id desc",
+            "and o.status not in ${TransferOfferEntity.OPEN_STATUSES} order by o.id desc",
     )
     fun findResolvedByClub(@Param("clubId") clubId: Long, page: Pageable): List<TransferOfferEntity>
 
-    fun findAllByStatus(status: String): List<TransferOfferEntity>
+    /** Propostas com status em [statuses] — as vivas, passando os dois status abertos. */
+    fun findAllByStatusIn(statuses: Collection<String>): List<TransferOfferEntity>
 
-    fun findAllByPlayerIdAndStatus(playerId: Long, status: String): List<TransferOfferEntity>
+    fun findAllByPlayerIdAndStatusIn(playerId: Long, statuses: Collection<String>): List<TransferOfferEntity>
 
     /**
-     * Compare-and-set da máquina de estados: grava status, motivo e prazo SÓ se
-     * a proposta ainda está `PENDING`. Devolve as linhas afetadas — `0` = outra
+     * Compare-and-set da máquina de estados: grava status, motivo, prazo e
+     * valores SÓ se a proposta ainda está aberta (`PENDING` ou `COUNTERED`,
+     * issue #140). O valor muda numa contraproposta aceita, que fecha pelo
+     * preço pedido. Devolve as linhas afetadas — `0` = outra
      * escrita já a resolveu (aceite, recusa, retirada ou prazo). O UPDATE segura
      * o lock da linha até o commit, então um concorrente que leu `PENDING`
      * espera e, ao seguir, encontra o status novo → 0 linhas.
@@ -235,14 +238,17 @@ interface TransferOfferJpaRepository : JpaRepository<TransferOfferEntity, Long> 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(
         "update TransferOfferEntity o " +
-            "set o.status = :status, o.expiryReason = :expiryReason, o.slotsLeft = :slotsLeft " +
-            "where o.id = :id and o.status = '${TransferOfferEntity.PENDING}'",
+            "set o.status = :status, o.expiryReason = :expiryReason, o.slotsLeft = :slotsLeft, " +
+            "o.amount = :amount, o.counterAmount = :counterAmount " +
+            "where o.id = :id and o.status in ${TransferOfferEntity.OPEN_STATUSES}",
     )
     fun saveIfPending(
         @Param("id") id: Long,
         @Param("status") status: String,
         @Param("expiryReason") expiryReason: String?,
         @Param("slotsLeft") slotsLeft: Int,
+        @Param("amount") amount: Long,
+        @Param("counterAmount") counterAmount: Long?,
     ): Int
 }
 

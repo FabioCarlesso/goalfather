@@ -540,8 +540,9 @@ O mundo do jogo vem de um pack versionado em `data/world/v1/`, lido **como se fo
   não "rodada de vencimento": o número da rodada recomeça a cada temporada.
 
   **Regras puras** em `domain/rules/TransferOfferRules.kt`: `offerBlocker`
-  (valor mínimo, jogador no elenco do vendedor, vendedor humano, caixa do
-  comprador, elenco cheio) e `squadViolationAfterSale` — o vendedor não fica
+  (valor mínimo, jogador no elenco do vendedor, vendedor humano — regra que a
+  #140 tirou, ver 9.6 —, caixa do comprador, elenco cheio) e
+  `squadViolationAfterSale` — o vendedor não fica
   com menos de 11 nem entrega o último goleiro. Rodam na criação (feedback
   imediato) e de novo no aceite, que é a checagem que vale.
 
@@ -1932,6 +1933,74 @@ regras puras seguram isso, e um teste de 10 temporadas confere.
   elencos e que todo garoto tem a nacionalidade e um sobrenome da lista do
   país do clube. Na calibração: ligas de 396–451 jogadores variaram +1 a +3%;
   o overall, de −2% (Série A) a +8% (Série B, que recebe os rebaixados da A).
+
+#### 9.6 Comprar de clubes da IA — issue #140
+
+O técnico propõe por qualquer jogador sob contrato do mundo. O
+`SellerNotHuman` saiu do `offerBlocker` (e do contrato); o resto das regras
+vale igual para o vendedor da IA, inclusive `squadViolationAfterSale`: a IA
+nunca vende para ficar com menos de 11 ou sem goleiro.
+
+- **Contraproposta no tipo.** `OfferStatus.Countered(amount)` entra na máquina
+  de estados como o segundo estado com saída. As transições ficaram
+  explícitas: `accept`/`reject`/`counter` só a partir de `Pending`
+  (`fromPending`); `withdraw`/`expire`/`afterSlot` a partir de qualquer
+  estado aberto (`whileOpen`, `isOpen`); `acceptCounter` só a partir de
+  `Countered`, e fecha pelo valor pedido (vira o `amount`). A contraproposta
+  recomeça o prazo: agora é o comprador quem tem 3 encaixes. Recusar a
+  contraproposta é retirar.
+- **Decisão pura** (`domain/rules/AiSellerRules.kt`). `aiAskingPrice` parte do
+  valor do jogador no clube (`squadMarketValue`, que já desconta o contrato
+  restante, por isso não há um fator de contrato a mais) e multiplica por:
+  titular entre os 11 de `inStartingOrder` (×1,3), craque (×1,25),
+  profundidade na posição (`depthFactor`: sem reposição ×1,5, um colega ×1,2,
+  quatro ou mais ×0,9) e caixa abaixo de duas folhas mensais (×0,85).
+  `aiSellerDecision` compara a oferta com o pedido: ≥ 100% aceita; 90–100%
+  aceita com chance proporcional (a única faixa sorteada) e senão
+  contrapropõe; 65–90% contrapropõe o preço pedido; abaixo, recusa. A janela
+  ficou fora da regra (a issue a listava): a guarda da #137 já impede o
+  acordo fora dela.
+- **Na virada do encaixe.** `TransferOfferService` implementa também o port
+  `AiSellerDesk` (`fun interface`, como o `NationalTeamClock`), e o
+  `PlayRoundService` o chama num efeito secundário novo,
+  `offer_ai_decisions`, DEPOIS do prazo e da janela. Só propostas `Pending`
+  de clubes sem dono. Seed = id da proposta × primo + `matchday.key.hashCode()`:
+  a mesma virada decide sempre igual. Aceite que esbarra numa regra
+  (comprador sem caixa, elenco cheio, janela) vira recusa; conflito de lock
+  que sobrevive ao retry fica para a virada seguinte. Um bean só
+  (`transferOfferService`, tipo concreto) atende `TransferOfferUseCase` e
+  `AiSellerDesk`.
+- **Cláusula de rescisão.** Nenhum jogador da IA tinha multa no contrato.
+  `releaseClauseOf` devolve a do contrato ou, num clube da IA,
+  `defaultReleaseClause` = 3× o valor de contrato pleno na liga do clube
+  (acima do maior pedido possível, 1,3 × 1,25 × 1,5 ≈ 2,4). Jogador de técnico
+  humano sem multa não tem cláusula. Proposta ≥ cláusula pula o clube: o
+  jogador já respondeu aos termos na criação (#138), então o acordo fecha
+  ali mesmo e a proposta volta `Accepted`. A multa padrão é calculada na
+  leitura, sem migration: o `Contract.releaseClause` do elenco de um clube da
+  IA mostra o valor que vale lá.
+- **Um caminho para fechar.** `closeDeal(offer, accepted, seller)` é a
+  transferência de toda proposta: aceite do vendedor humano, contraproposta
+  aceita (`POST /api/offers/{id}/accept-counter`), multa paga e decisão da IA.
+  Revalida tudo com o valor final e reusa o `completeTransfer` atômico da #63.
+- **Persistência.** `V28__ai_seller_counter_offers.sql` cria `counter_amount`
+  (preenchido só em `COUNTERED`). O compare-and-set das propostas passou de
+  `status = 'PENDING'` para `status in ('PENDING', 'COUNTERED')` e grava também
+  `amount` e `counter_amount`. Os nomes do port (`findPending`,
+  `saveIfPending`) continuam: "pendente" é "aberta".
+- **API e UI.** `CounteredOfferStatus { type, amount }` no `oneOf` do
+  `OfferStatus`; rota `accept-counter`. A página do clube abre a proposta para
+  qualquer clube e, com cláusula, mostra o valor e o botão "Pagar a multa". O
+  painel de propostas mostra o valor pedido e os botões "Aceitar
+  contraproposta" e "Recusar". O mock espelha a regra em `src/mocks/engine.ts`
+  (sem o sorteio da faixa negociável, e "titular" pelos 11 de maior overall).
+- **Cortes.** O fluxo de duas etapas da issue (acordo entre clubes → termos
+  ao jogador) ficou na ordem da #138: o jogador responde aos termos na
+  criação, e o clube decide depois. O efeito é o mesmo, porque o acordo só
+  vira transferência com os dois "sim". Contraproposta só da IA: o técnico
+  humano vendedor continua aceitando ou recusando. A multa paga a um técnico
+  humano que fixou cláusula também transfere na hora. A IA comprando dos
+  humanos é a #143.
 
 ---
 

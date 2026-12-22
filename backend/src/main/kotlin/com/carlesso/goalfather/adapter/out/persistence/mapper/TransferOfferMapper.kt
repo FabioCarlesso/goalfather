@@ -25,7 +25,7 @@ fun TransferOfferEntity.toDomain(): TransferOffer = TransferOffer(
     playerName = playerName,
     amount = Money(amount),
     slotsLeft = slotsLeft,
-    status = offerStatusOf(status, expiryReason),
+    status = offerStatusOf(status, expiryReason, counterAmount),
     terms = termsOf(contractSalary, contractYears, contractReleaseClause),
 )
 
@@ -45,6 +45,7 @@ fun TransferOffer.toEntity(): TransferOfferEntity = TransferOfferEntity(
     contractSalary = terms?.salary?.cents,
     contractYears = terms?.years,
     contractReleaseClause = terms?.releaseClause?.cents,
+    counterAmount = status.counterAmountColumn(),
 )
 
 /**
@@ -58,6 +59,7 @@ private fun termsOf(salary: Long?, years: Int?, releaseClause: Long?): ContractO
 /** Texto da coluna `status`. */
 fun OfferStatus.column(): String = when (this) {
     OfferStatus.Pending -> TransferOfferEntity.PENDING
+    is OfferStatus.Countered -> TransferOfferEntity.COUNTERED
     OfferStatus.Accepted -> "ACCEPTED"
     OfferStatus.Rejected -> "REJECTED"
     OfferStatus.Withdrawn -> "WITHDRAWN"
@@ -67,14 +69,20 @@ fun OfferStatus.column(): String = when (this) {
 /** Texto da coluna `expiry_reason` — só existe para [OfferStatus.Expired]. */
 fun OfferStatus.expiryReasonColumn(): String? = (this as? OfferStatus.Expired)?.reason?.name
 
+/** Coluna `counter_amount` — só existe para [OfferStatus.Countered] (issue #140). */
+fun OfferStatus.counterAmountColumn(): Long? = (this as? OfferStatus.Countered)?.amount?.cents
+
 /**
  * Linha → `sealed`. Um EXPIRED sem motivo legível (linha escrita à mão, motivo
  * removido do enum) cai em `DEADLINE` em vez de derrubar a leitura: o fato que
- * importa — a proposta morreu — continua verdadeiro. Status desconhecido é
- * dado corrompido, e aí sim falha alto.
+ * importa — a proposta morreu — continua verdadeiro. Status desconhecido, ou
+ * COUNTERED sem valor, é dado corrompido, e aí sim falha alto.
  */
-private fun offerStatusOf(status: String, expiryReason: String?): OfferStatus = when (status) {
+private fun offerStatusOf(status: String, expiryReason: String?, counterAmount: Long?): OfferStatus = when (status) {
     TransferOfferEntity.PENDING -> OfferStatus.Pending
+    TransferOfferEntity.COUNTERED -> OfferStatus.Countered(
+        Money(requireNotNull(counterAmount) { "Contraproposta sem valor no banco" }),
+    )
     "ACCEPTED" -> OfferStatus.Accepted
     "REJECTED" -> OfferStatus.Rejected
     "WITHDRAWN" -> OfferStatus.Withdrawn

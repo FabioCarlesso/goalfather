@@ -7,6 +7,10 @@ import com.carlesso.goalfather.application.port.out.ClubSaveResult
 import com.carlesso.goalfather.application.port.out.LeagueRepository
 import com.carlesso.goalfather.application.port.out.TransferOfferRepository
 import com.carlesso.goalfather.application.service.TransferOfferService
+import com.carlesso.goalfather.application.service.today
+import com.carlesso.goalfather.domain.rules.aiAskingPrice
+import com.carlesso.goalfather.domain.rules.squadMarketValue
+import com.carlesso.goalfather.test.md
 import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.ExpiryReason
@@ -51,14 +55,15 @@ class TransferOfferConcurrencyIntegrationTest {
         coEvery { findLatest() } returns null
         coEvery { currentStandings() } returns emptyList()
     }
-    private val service by lazy { TransferOfferService(offerRepo, clubRepo, noRound, InMemoryCatalogRepository()) }
+    private val catalog = InMemoryCatalogRepository()
+    private val service by lazy { TransferOfferService(offerRepo, clubRepo, noRound, catalog) }
 
     /**
      * Clube humano (dono = [id]) com caixa de sobra e 12 jogadores — um goleiro
      * e onze de linha, ids `id*100+1..12`: pode vender qualquer um de linha
      * sem ficar com elenco inválido.
      */
-    private fun newHumanClub(id: Long, cash: Long = 10_000_000_00): Club = runBlocking {
+    private fun newHumanClub(id: Long, cash: Long = 10_000_000_00, ownerId: Long? = id): Club = runBlocking {
         val squad = (1L..12L).map { n ->
             makePlayer(id * 100 + n, position = if (n == 1L) Position.GK else Position.MF)
         }
@@ -69,7 +74,7 @@ class TransferOfferConcurrencyIntegrationTest {
                 cash = cash.cents,
                 stadiumCapacity = 10_000,
                 squad = squad,
-                ownerId = id,
+                ownerId = ownerId,
             ),
         )
         assertIs<ClubSaveResult.Saved>(saved).club
@@ -161,6 +166,44 @@ class TransferOfferConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `vendedor da IA - dois compradores aceitam a contraproposta ao mesmo tempo e exatamente um vence (issue 140)`() {
+        val ai = newHumanClub(970_060, cash = 0, ownerId = null)
+        val buyerA = newHumanClub(970_061)
+        val buyerB = newHumanClub(970_062)
+        val target = ai.lineMember(5)
+        val asking = runBlocking {
+            aiAskingPrice(ai, target, squadMarketValue(target, ai, catalog.findAll(), noRound.today()))
+        }
+        // 80% do pedido: a IA contrapropõe às duas, pelo preço pedido.
+        val low = asking.cents * 8 / 10
+        val offerA = offer(buyerA, ai, target, amount = low)
+        val offerB = offer(buyerB, ai, target, amount = low)
+        runBlocking { service.decide(md(4)) }
+        runBlocking {
+            assertEquals(OfferStatus.Countered(asking), offerRepo.findById(offerA.id)!!.status)
+            assertEquals(OfferStatus.Countered(asking), offerRepo.findById(offerB.id)!!.status)
+        }
+
+        val results = race(
+            { service.acceptCounter(offerA.id, requesterId = buyerA.ownerId!!) },
+            { service.acceptCounter(offerB.id, requesterId = buyerB.ownerId!!) },
+        )
+
+        assertEquals(1, results.count { it is OfferResult.Success }, "exatamente um aceite vence: $results")
+        val loser = results.single { it !is OfferResult.Success }
+        assertIs<OfferResult.OfferExpired>(loser)
+        val winnerBuyer = if (results[0] is OfferResult.Success) buyerA else buyerB
+        val loserBuyer = if (winnerBuyer == buyerA) buyerB else buyerA
+        assertTrue(club(winnerBuyer.id).squad.any { it.id == target.id }, "jogador no comprador vencedor")
+        assertTrue(club(loserBuyer.id).squad.none { it.id == target.id }, "jogador não duplica no perdedor")
+        // O clube da IA recebe o PREÇO PEDIDO, uma vez só; o elenco dele segue válido.
+        assertEquals(asking, club(ai.id).cash)
+        assertEquals(11, club(ai.id).squad.size)
+        assertEquals(10_000_000_00.cents - asking, club(winnerBuyer.id).cash)
+        assertEquals(10_000_000_00.cents, club(loserBuyer.id).cash, "perdedor não paga nada")
+    }
+
+    @Test
     fun `dois tecnicos vendendo um ao outro ao mesmo tempo nao travam`() {
         // A vende para B e B vende para A, aceites simultâneos. Sem ordem fixa
         // de lock, cada transação seguraria o próprio clube esperando o outro.
@@ -228,8 +271,11 @@ class TransferOfferConcurrencyIntegrationTest {
     fun `prazo vencido na virada nao sobrescreve um aceite`() = runBlocking {
         // `saveIfPending` é o compare-and-set da máquina de estados: o relógio
         // da rodada chegando depois de um aceite não "desaceita" a proposta.
-        val buyer = newHumanClub(970_040)
-        val seller = newHumanClub(970_041)
+        // Ids só deste teste: antes ele dividia o 970_051 com o da pendente
+        // antiga, e o aceite daqui subia a versão do clube — o outro teste
+        // falhava ao recriá-lo, conforme a ordem de execução.
+        val buyer = newHumanClub(970_070)
+        val seller = newHumanClub(970_071)
         val pending = offer(buyer, seller, seller.lineMember(5), amount = 100_000_00)
         val staleSweep = pending.copy(slotsLeft = 1).afterSlot()
 

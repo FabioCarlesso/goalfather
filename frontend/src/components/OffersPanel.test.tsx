@@ -73,4 +73,29 @@ describe('OffersPanel (issue #63)', () => {
     expect(screen.getByText('Nenhuma proposta recebida.')).toBeInTheDocument()
     expect(screen.getByText(/Nenhuma proposta enviada/)).toBeInTheDocument()
   })
+
+  it('contraproposta da IA mostra o valor pedido e deixa aceitar ou recusar (issue #140)', async () => {
+    const user = userEvent.setup()
+    const onAction = vi.fn()
+    const countered: TransferOffer = {
+      ...base,
+      id: 4,
+      buyerClubId: 1,
+      buyerClubName: 'Goal Father FC',
+      sellerClubId: 5,
+      sellerClubName: 'Clube da IA',
+      playerName: 'Alvo da IA',
+      amount: 40_000_00,
+      slotsLeft: 3,
+      status: { type: 'Countered', amount: 55_000_00 },
+    }
+    render(<OffersPanel offers={[countered]} clubId={1} onAction={onAction} />)
+
+    const sent = screen.getByText('Enviadas').parentElement!
+    expect(within(sent).getByText(/O Clube da IA pede/)).toHaveTextContent('55.000')
+    await user.click(within(sent).getByRole('button', { name: 'Aceitar contraproposta' }))
+    await user.click(within(sent).getByRole('button', { name: 'Recusar' }))
+
+    expect(onAction.mock.calls).toEqual([[4, 'accept-counter'], [4, 'withdraw']])
+  })
 })

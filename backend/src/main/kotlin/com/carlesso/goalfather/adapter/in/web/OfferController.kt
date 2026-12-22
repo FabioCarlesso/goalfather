@@ -77,6 +77,11 @@ class OfferController(
     suspend fun accept(@PathVariable id: Long, @AuthenticationPrincipal userId: Long): ResponseEntity<Any> =
         respond("accept", offers.accept(OfferId(id), userId))
 
+    /** O comprador aceita a contraproposta do clube da IA (issue #140). */
+    @PostMapping("/api/offers/{id}/accept-counter")
+    suspend fun acceptCounter(@PathVariable id: Long, @AuthenticationPrincipal userId: Long): ResponseEntity<Any> =
+        respond("accept_counter", offers.acceptCounter(OfferId(id), userId))
+
     @PostMapping("/api/offers/{id}/reject")
     suspend fun reject(@PathVariable id: Long, @AuthenticationPrincipal userId: Long): ResponseEntity<Any> =
         respond("reject", offers.reject(OfferId(id), userId))

@@ -119,8 +119,6 @@ export function offerErrorMessage(
       return seller
         ? 'Este jogador não está mais no seu elenco.'
         : 'O jogador não está mais no elenco do vendedor.'
-    case 'SellerNotHuman':
-      return 'Clubes da IA não negociam — propostas são só entre técnicos.'
     case 'BuyerNotHuman':
       return seller
         ? 'O técnico que fez esta proposta deixou o clube — ela não vale mais.'
@@ -139,7 +137,7 @@ export function offerErrorMessage(
     case 'OfferExpired':
       return `Esta proposta expirou: ${expiryReasonLabel(result.reason)}.`
     case 'RoundInProgress':
-      return 'Há jogos em andamento agora — aceite depois que eles terminarem.'
+      return 'Há jogos em andamento agora — tente de novo depois que eles terminarem.'
     case 'Conflict':
       return 'Um dos clubes foi alterado por outra operação ao mesmo tempo — nada foi aplicado. Tente de novo.'
     // Janelas de transferência (issue #137): a janela é a do COMPRADOR.

@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
 
 /**
- * DTOs das propostas entre técnicos (issue #63) — contrato `TransferOffer`,
+ * DTOs das propostas de transferência (issue #63) — contrato `TransferOffer`,
  * `CreateOfferRequest` e `TransferOfferResult`.
  *
  * `OfferStatus`, `ExpiryReason` e `SquadViolation` são reusados do domínio,
@@ -79,10 +79,6 @@ sealed interface TransferOfferResultDto {
     @Serializable
     @SerialName("PlayerNotAvailable")
     data class PlayerNotAvailable(val playerId: Long) : TransferOfferResultDto
-
-    @Serializable
-    @SerialName("SellerNotHuman")
-    data class SellerNotHuman(val clubId: Long) : TransferOfferResultDto
 
     @Serializable
     @SerialName("BuyerNotHuman")
@@ -158,7 +154,6 @@ fun OfferResult.Rejection.toDto(): TransferOfferResultDto = when (this) {
     is OfferResult.InsufficientFunds -> TransferOfferResultDto.InsufficientFunds(available.cents, required.cents)
     is OfferResult.SquadFull -> TransferOfferResultDto.SquadFull(maxSize)
     is OfferResult.PlayerNotAvailable -> TransferOfferResultDto.PlayerNotAvailable(playerId.value)
-    is OfferResult.SellerNotHuman -> TransferOfferResultDto.SellerNotHuman(clubId.value)
     is OfferResult.BuyerNotHuman -> TransferOfferResultDto.BuyerNotHuman(clubId.value)
     is OfferResult.SellerSquadInvalid -> TransferOfferResultDto.SellerSquadInvalid(violation, minSquadSize)
     is OfferResult.OfferAlreadyPending -> TransferOfferResultDto.OfferAlreadyPending(offerId.value)

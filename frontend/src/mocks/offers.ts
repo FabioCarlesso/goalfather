@@ -1,4 +1,4 @@
-// Propostas entre técnicos no mock (issue #63) — espelho de
+// Propostas no mock (issue #63; vendedor da IA desde a #140) — espelho de
 // domain/rules/TransferOfferRules.kt e das transições de TransferOffer.kt.
 // Descartável junto do resto do mock quando o backend for o único alvo.
 
@@ -34,7 +34,6 @@ export function offerBlocker(buyer: OfferClub, seller: OfferClub, playerId: numb
   if (buyer.id === seller.id || !seller.squad.some((p) => p.id === playerId)) {
     return { type: 'PlayerNotAvailable', playerId }
   }
-  if (seller.ownerId == null) return { type: 'SellerNotHuman', clubId: seller.id }
   if (buyer.ownerId == null) return { type: 'BuyerNotHuman', clubId: buyer.id }
   if (buyer.cash < amount) return { type: 'InsufficientFunds', available: buyer.cash, required: amount }
   if (buyer.squad.length >= MAX_SQUAD_SIZE) return { type: 'SquadFull', maxSize: MAX_SQUAD_SIZE }
@@ -43,9 +42,16 @@ export function offerBlocker(buyer: OfferClub, seller: OfferClub, playerId: numb
   return null
 }
 
-/** Espelha `TransferOffer.afterRound`: uma rodada a menos; a última expira. */
+/**
+ * Negociação viva (issue #140): esperando o vendedor ou o comprador responder
+ * à contraproposta — espelha `TransferOffer.isOpen`.
+ */
+export const isOpen = (offer: TransferOffer): boolean =>
+  offer.status.type === 'Pending' || offer.status.type === 'Countered'
+
+/** Espelha `TransferOffer.afterSlot`: um encaixe a menos; o último expira. */
 export function afterRound(offer: TransferOffer): TransferOffer {
-  if (offer.status.type !== 'Pending') return offer
+  if (!isOpen(offer)) return offer
   return offer.slotsLeft <= 1
     ? { ...offer, slotsLeft: 0, status: { type: 'Expired', reason: 'DEADLINE' } }
     : { ...offer, slotsLeft: offer.slotsLeft - 1 }
@@ -56,7 +62,7 @@ export function afterRound(offer: TransferOffer): TransferOffer {
  * proposta na virada; senão, o prazo anda (revisão do PR #94).
  */
 export function advanceOffer(offer: TransferOffer, playerStillWithSeller: boolean): TransferOffer {
-  if (offer.status.type !== 'Pending') return offer
+  if (!isOpen(offer)) return offer
   return playerStillWithSeller
     ? afterRound(offer)
     : { ...offer, status: { type: 'Expired', reason: 'PLAYER_TRANSFERRED' } }
@@ -68,7 +74,7 @@ export function advanceOffer(offer: TransferOffer, playerStillWithSeller: boolea
  */
 export function expireOffersOf(offers: TransferOffer[], clubId: number): TransferOffer[] {
   return offers.map((o) =>
-    o.status.type === 'Pending' && (o.buyerClubId === clubId || o.sellerClubId === clubId)
+    isOpen(o) && (o.buyerClubId === clubId || o.sellerClubId === clubId)
       ? { ...o, status: { type: 'Expired', reason: 'MANAGER_LEFT' } }
       : o)
 }

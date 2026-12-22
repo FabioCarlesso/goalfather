@@ -65,7 +65,7 @@ describe('errorMessage', () => {
     expect(offerErrorMessage({ type: 'OfferAlreadyPending', offerId: 3 }, 'buyer'))
       .toBe('Você já tem uma proposta pendente por este jogador — retire-a para mudar o valor.')
     expect(offerErrorMessage({ type: 'RoundInProgress', matchday: '2026-W05-WEEKEND' }, 'seller'))
-      .toBe('Há jogos em andamento agora — aceite depois que eles terminarem.')
+      .toBe('Há jogos em andamento agora — tente de novo depois que eles terminarem.')
     expect(errorMessage(new ApiError(404, { code: 'OFFER_NOT_FOUND', message: 'x' })))
       .toBe('Proposta não encontrada.')
   })

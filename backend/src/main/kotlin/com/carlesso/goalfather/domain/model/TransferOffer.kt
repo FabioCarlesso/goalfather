@@ -1,5 +1,6 @@
 package com.carlesso.goalfather.domain.model
 
+import com.carlesso.goalfather.domain.rules.OFFER_DEADLINE_SLOTS
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
@@ -44,8 +45,9 @@ enum class ExpiryReason {
  * `expiryReason` solto, "aceita com motivo de expiração" seria representável.
  * Aqui não é — mesmo raciocínio de [Availability].
  *
- * Só [Pending] tem saída: os outros quatro são TERMINAIS. A regra mora nas
- * transições de [TransferOffer] (`when` exaustivo), não espalhada em `if`s.
+ * Só [Pending] e [Countered] têm saída: os outros quatro são TERMINAIS. A
+ * regra mora nas transições de [TransferOffer] (`when` exaustivo), não
+ * espalhada em `if`s.
  */
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
@@ -56,6 +58,15 @@ sealed interface OfferStatus {
     @Serializable
     @SerialName("Pending")
     data object Pending : OfferStatus
+
+    /**
+     * O clube vendedor da IA pediu [amount] em vez do valor oferecido (issue
+     * #140). A bola volta ao COMPRADOR: aceita (o acordo sai por [amount]) ou
+     * retira. Carrega dado, então é `data class`, como [Expired].
+     */
+    @Serializable
+    @SerialName("Countered")
+    data class Countered(val amount: Money) : OfferStatus
 
     /** Aceita: o jogador mudou de clube e o dinheiro, de mãos. */
     @Serializable
@@ -80,7 +91,8 @@ sealed interface OfferStatus {
 
 /**
  * Proposta em dinheiro de um técnico humano por um jogador do elenco de outro
- * (issue #63) — o agregado novo da issue, imutável como o resto do domínio.
+ * clube (issue #63) — de outro técnico ou, desde a issue #140, da IA, que
+ * responde na virada do encaixe. Imutável como o resto do domínio.
  *
  * Os nomes (jogador e clubes) são uma FOTO do momento da proposta, como os
  * nomes de clube da `RoundMatch`: o histórico de propostas continua legível
@@ -123,32 +135,66 @@ data class TransferOffer(
 
     val isPending: Boolean get() = status == OfferStatus.Pending
 
+    /**
+     * Ainda em negociação: esperando o vendedor ([OfferStatus.Pending]) ou o
+     * comprador ([OfferStatus.Countered]). É o que o prazo, a janela e a
+     * demissão do técnico enxergam como "viva".
+     */
+    val isOpen: Boolean get() = when (status) {
+        OfferStatus.Pending, is OfferStatus.Countered -> true
+        OfferStatus.Accepted, OfferStatus.Rejected, OfferStatus.Withdrawn, is OfferStatus.Expired -> false
+    }
+
     /** [clubId] está de um dos lados da proposta? */
     fun involves(clubId: ClubId): Boolean = buyerClubId == clubId || sellerClubId == clubId
 
     // ─── Transições ──────────────────────────────────────────────────────
-    // Devolvem `null` quando a proposta já não está pendente: a transição não
-    // existe a partir de um estado terminal. O chamador traduz o `null` no erro
-    // de negócio certo olhando o `status` atual — ausência no tipo, sem exception.
+    // Devolvem `null` quando a transição não existe a partir do estado atual.
+    // O chamador traduz o `null` no erro de negócio certo olhando o `status`
+    // atual — ausência no tipo, sem exception.
 
-    fun accept(): TransferOffer? = resolve(OfferStatus.Accepted)
+    /** O vendedor aceita a proposta como veio. Só a partir de [OfferStatus.Pending]. */
+    fun accept(): TransferOffer? = fromPending { copy(status = OfferStatus.Accepted) }
 
-    fun reject(): TransferOffer? = resolve(OfferStatus.Rejected)
+    /** O vendedor recusa. Só a partir de [OfferStatus.Pending]. */
+    fun reject(): TransferOffer? = fromPending { copy(status = OfferStatus.Rejected) }
 
-    fun withdraw(): TransferOffer? = resolve(OfferStatus.Withdrawn)
+    /**
+     * O vendedor da IA pede [counterAmount] (issue #140). O prazo recomeça: a
+     * partir daqui é o COMPRADOR quem tem [OFFER_DEADLINE_SLOTS] encaixes para
+     * responder. Contraproposta que não sobe o valor não é contraproposta.
+     */
+    fun counter(counterAmount: Money, deadline: Int = OFFER_DEADLINE_SLOTS): TransferOffer? {
+        require(counterAmount > amount) { "contraproposta ($counterAmount) não passa da oferta ($amount)" }
+        return fromPending { copy(status = OfferStatus.Countered(counterAmount), slotsLeft = deadline) }
+    }
 
-    fun expire(reason: ExpiryReason): TransferOffer? = resolve(OfferStatus.Expired(reason))
+    /**
+     * O comprador aceita a contraproposta: o acordo entre os clubes sai pelo
+     * valor pedido, que passa a ser o [amount] da proposta. Só a partir de
+     * [OfferStatus.Countered].
+     *
+     * `as?` + `?.let`: o *smart cast* de uma propriedade `val` de outra
+     * instância não vale dentro de lambda, então o cast seguro entrega o
+     * `Countered` já tipado, ou `null` se o estado for outro.
+     */
+    fun acceptCounter(): TransferOffer? =
+        (status as? OfferStatus.Countered)?.let { copy(amount = it.amount, status = OfferStatus.Accepted) }
+
+    /** O comprador desiste: antes da resposta do vendedor ou diante da contraproposta. */
+    fun withdraw(): TransferOffer? = whileOpen { copy(status = OfferStatus.Withdrawn) }
+
+    fun expire(reason: ExpiryReason): TransferOffer? = whileOpen { copy(status = OfferStatus.Expired(reason)) }
 
     /**
      * Um encaixe a menos no prazo; o último encaixe expira a proposta por
-     * [ExpiryReason.DEADLINE]. Proposta já resolvida não muda — o relógio só
-     * corre para quem ainda espera resposta.
+     * [ExpiryReason.DEADLINE]. Vale para quem ainda espera resposta, de um
+     * lado ou do outro. Proposta já resolvida não muda.
      */
-    fun afterSlot(): TransferOffer = when (status) {
-        OfferStatus.Pending ->
-            if (slotsLeft <= 1) copy(slotsLeft = 0, status = OfferStatus.Expired(ExpiryReason.DEADLINE))
-            else copy(slotsLeft = slotsLeft - 1)
-        OfferStatus.Accepted, OfferStatus.Rejected, OfferStatus.Withdrawn, is OfferStatus.Expired -> this
+    fun afterSlot(): TransferOffer = when {
+        !isOpen -> this
+        slotsLeft <= 1 -> copy(slotsLeft = 0, status = OfferStatus.Expired(ExpiryReason.DEADLINE))
+        else -> copy(slotsLeft = slotsLeft - 1)
     }
 
     /**
@@ -163,12 +209,20 @@ data class TransferOffer(
         else expire(ExpiryReason.PLAYER_TRANSFERRED) ?: this
 
     /**
-     * O coração da máquina de estados: só [OfferStatus.Pending] sai do lugar.
-     * `when` exaustivo SEM `else` — um estado novo no `sealed` quebra a
-     * compilação aqui até alguém decidir se ele é terminal ou não.
+     * O coração da máquina de estados. `when` exaustivo SEM `else` — um estado
+     * novo no `sealed` quebra a compilação aqui até alguém decidir quais
+     * transições saem dele.
+     *
+     * `inline`: a lambda `next` é copiada no lugar da chamada, sem alocar
+     * objeto, e o `copy(...)` dentro dela é o desta instância (o `this` da
+     * transição que a chamou). É uma função de ordem superior sem custo.
      */
-    private fun resolve(next: OfferStatus): TransferOffer? = when (status) {
-        OfferStatus.Pending -> copy(status = next)
-        OfferStatus.Accepted, OfferStatus.Rejected, OfferStatus.Withdrawn, is OfferStatus.Expired -> null
+    private inline fun fromPending(next: () -> TransferOffer): TransferOffer? = when (status) {
+        OfferStatus.Pending -> next()
+        is OfferStatus.Countered, OfferStatus.Accepted, OfferStatus.Rejected, OfferStatus.Withdrawn,
+        is OfferStatus.Expired -> null
     }
+
+    /** Como [fromPending], mas também a partir de [OfferStatus.Countered]: o que vale em qualquer negociação viva. */
+    private inline fun whileOpen(next: () -> TransferOffer): TransferOffer? = if (isOpen) next() else null
 }
