@@ -4,6 +4,7 @@ import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.OfferId
 import com.carlesso.goalfather.domain.model.PlayerId
+import com.carlesso.goalfather.domain.model.SolidarityPayment
 import com.carlesso.goalfather.domain.model.TransferOffer
 
 /**
@@ -48,12 +49,17 @@ interface TransferOfferRepository {
      * Executa a transferência de uma proposta aceita numa ÚNICA transação: grava
      * [seller] e [buyer] (caixa e elenco já movidos) sob o lock otimista de cada
      * clube, marca [accepted] como aceita e expira as [rivals] — ou nada disso.
+     *
+     * [solidarity] (issue #142) entra na mesma transação: cada repasse é
+     * registrado no extrato e creditado ao clube formador. O caixa de [seller] e
+     * [buyer] já chega líquido, então um repasse a um deles só é registrado.
      */
     suspend fun completeTransfer(
         accepted: TransferOffer,
         seller: Club,
         buyer: Club,
         rivals: List<TransferOffer>,
+        solidarity: List<SolidarityPayment> = emptyList(),
     ): TransferCompletion
 }
 

@@ -10,8 +10,10 @@ import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.ContractOffer
 import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.result.TransferResult
+import com.carlesso.goalfather.domain.rules.ADULT_AGE
 import com.carlesso.goalfather.domain.rules.MAX_SQUAD_SIZE
 import com.carlesso.goalfather.domain.rules.PlayerResponse
+import com.carlesso.goalfather.domain.rules.isForeignMinorRegistration
 import com.carlesso.goalfather.domain.rules.leagueStrengthOf
 import com.carlesso.goalfather.domain.rules.playerResponse
 import com.carlesso.goalfather.domain.rules.stature
@@ -44,6 +46,10 @@ class BuyPlayerService(
             ?: return TransferResult.PlayerNotAvailable(playerId)
         val entry = marketRepo.findEntry(playerId)
             ?: return TransferResult.PlayerNotAvailable(playerId)
+        // Menor estrangeiro livre (issue #142): nem a janela aberta resolve.
+        if (isForeignMinorRegistration(entry.player, club)) {
+            return TransferResult.MinorInternationalTransfer(playerId, ADULT_AGE)
+        }
         // Janela e limite de registros (issue #137). Do mercado não há clube de
         // origem (`origin = null`): a janela só doméstica também aceita.
         windows.registrationBlocker(club, origin = null, playerId = playerId)

@@ -157,10 +157,15 @@ fun Employment.UnderContract.pricedFor(player: Player, leagueStrength: LeagueStr
 // ─── Vínculo do jogador ────────────────────────────────────────────────────
 
 /** O jogador sem clube: sai do vínculo e, com ele, do salário e da cláusula. */
-fun Player.released(): Player = copy(employment = Employment.FreeAgent)
+fun Player.released(): Player =
+    copy(employment = Employment.FreeAgent, career = careerWith(Employment.FreeAgent))
 
-/** O jogador com [contract] — trocar de clube é trocar de contrato. */
-fun Player.signed(contract: Employment.UnderContract): Player = copy(employment = contract)
+/**
+ * O jogador com [contract] — trocar de clube é trocar de contrato, e abre uma
+ * passagem nova na carreira (issue #142). No mesmo clube a carreira não muda.
+ */
+fun Player.signed(contract: Employment.UnderContract): Player =
+    copy(employment = contract, career = careerWith(contract))
 
 /**
  * O jogador transferido para [club] (proposta aceita entre técnicos): o

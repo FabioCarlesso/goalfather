@@ -394,6 +394,39 @@ describe('MarketPage (issue #111)', () => {
       expect(toast.success).not.toHaveBeenCalled()
     })
 
+    it('estrangeiro acima do limite do elenco avisa no modal, sem impedir a compra (issue 142)', async () => {
+      const ARG = { code: 'ARG', name: 'Argentina', confederation: 'CONMEBOL' as const, flag: '🇦🇷' }
+      state.market = state.market.map((e) =>
+        e.player.name === VIDIGAL ? { ...e, player: { ...e.player, nationality: ARG } } : e)
+      state.clubs[1] = {
+        ...originalClub,
+        squad: originalClub.squad.map((p, i) => (i < 9 ? { ...p, nationality: ARG, secondNationality: undefined } : p)),
+      }
+      const user = userEvent.setup()
+      renderMarket()
+      await screen.findByText(VIDIGAL)
+
+      await user.click(buyButton(VIDIGAL))
+      const dialog = await screen.findByRole('dialog')
+      expect(await within(dialog).findByText(/terá \d+ estrangeiros, e só 9 podem ser escalados/)).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: 'Oferecer contrato' })).toBeEnabled()
+    })
+
+    it('menor livre de outro país é recusado com a idade mínima (issue 142)', async () => {
+      const ARG = { code: 'ARG', name: 'Argentina', confederation: 'CONMEBOL' as const, flag: '🇦🇷' }
+      state.market = state.market.map((e) =>
+        e.player.name === VIDIGAL
+          ? { ...e, player: { ...e.player, nationality: ARG, secondNationality: undefined, age: 17 } }
+          : e)
+      const user = userEvent.setup()
+      renderMarket()
+      await screen.findByText(VIDIGAL)
+      await offerTo(user, VIDIGAL)
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+        'Menores de 18 anos não podem se transferir para outro país.', expect.anything(),
+      ))
+    })
+
     it('erro HTTP notifica uma vez só, pelo MutationCache global', async () => {
       const user = userEvent.setup()
       server.use(

@@ -71,8 +71,13 @@ fun preContractBlocker(
     today: LocalDate,
     maxSquadSize: Int = MAX_SQUAD_SIZE,
 ): PreContractResult? {
-    val contract = current.squad.firstOrNull { it.id == playerId }?.contract
+    val player = current.squad.firstOrNull { it.id == playerId }
+    val contract = player?.contract
     if (contract == null || buyer.id == current.id) return PreContractResult.PlayerNotAvailable(playerId)
+    // Vale a idade na ASSINATURA (issue #142), mesmo que ele faça 18 até a chegada.
+    if (isMinorInternationalTransfer(player, current, buyer)) {
+        return PreContractResult.MinorInternationalTransfer(playerId, ADULT_AGE)
+    }
     contract.preContract?.let { return PreContractResult.PreContractSigned(playerId, it) }
     if (!canSignPreContract(contract, today)) {
         return PreContractResult.TooEarly(playerId, preContractEligibleFrom(contract))

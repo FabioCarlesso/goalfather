@@ -3,6 +3,8 @@
 // ./world. Quando o backend Kotlin estiver pronto, esta pasta inteira
 // (mocks/) é removida.
 
+import type { CareerSpell } from './internationalTransfers'
+import type { SolidarityPayment } from '../domain/types'
 import type {
   ContractOffer,
   BoardReview,
@@ -531,6 +533,9 @@ export const state = {
   // Registros de jogador por id (issue #137): as datas em que ele entrou num
   // clube — o que o limite de "1 por janela, 2 por temporada" conta.
   registrations: {} as Record<number, string[]>,
+  /** Clubes por que cada jogador passou e o extrato de solidariedade (issue #142). */
+  careers: {} as Record<number, CareerSpell[]>,
+  solidarityPayments: [] as SolidarityPayment[],
   // Esfriamento da renovação (issue #138): `${playerId}:${clubId}` → até quando
   // (exclusive) o jogador não ouve nova proposta daquele clube.
   contractTalks: {} as Record<string, string>,

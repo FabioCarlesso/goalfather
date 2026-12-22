@@ -108,4 +108,10 @@ sealed interface OfferResult {
 
     /** Ele já assinou pré-contrato com um TERCEIRO clube (issue #141): ninguém mais o compra. */
     data class PreContractSigned(val playerId: PlayerId, val preContract: PreContract) : Rejection
+
+    /**
+     * Menor de 18 anos entre países (issue #142): a FIFA proíbe, e o jogo não
+     * tem exceções. [minAge] viaja junto para a UI dizer a regra sem conhecê-la.
+     */
+    data class MinorInternationalTransfer(val playerId: PlayerId, val minAge: Int) : Rejection
 }

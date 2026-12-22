@@ -13,6 +13,7 @@ import com.carlesso.goalfather.domain.model.OfferStatus
 import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.model.Round
 import com.carlesso.goalfather.domain.model.RoundStatus
+import com.carlesso.goalfather.domain.model.SolidarityPayment
 import com.carlesso.goalfather.domain.model.TrainingFocus
 import com.carlesso.goalfather.domain.model.TransferOffer
 import com.carlesso.goalfather.domain.model.cents
@@ -197,6 +198,7 @@ class AiSellerOfferFlowTest {
             seller: Club,
             buyer: Club,
             rivals: List<TransferOffer>,
+            solidarity: List<SolidarityPayment>,
         ): TransferCompletion {
             if (!saveIfPending(accepted)) return TransferCompletion.OfferNoLongerPending
             clubs.save(seller)

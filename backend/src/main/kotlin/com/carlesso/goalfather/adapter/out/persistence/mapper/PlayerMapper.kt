@@ -3,6 +3,7 @@ package com.carlesso.goalfather.adapter.out.persistence.mapper
 import com.carlesso.goalfather.adapter.out.persistence.entity.PlayerEntity
 import com.carlesso.goalfather.adapter.out.persistence.entity.PositionEnum
 import com.carlesso.goalfather.domain.model.Availability
+import com.carlesso.goalfather.domain.model.CareerSpell
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.CompetitionId
 import com.carlesso.goalfather.domain.model.ContractOffer
@@ -15,6 +16,7 @@ import com.carlesso.goalfather.domain.model.Position
 import com.carlesso.goalfather.domain.model.PreContract
 import com.carlesso.goalfather.domain.model.Suspension
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
 
@@ -52,6 +54,7 @@ fun PlayerEntity.toDomain(): Player {
             .filter { it.matchesLeft >= 1 }
             .distinctBy { it.competitionId }
             .map { Suspension(CompetitionId(it.competitionId), it.matchesLeft) },
+        career = career(),
     )
 }
 
@@ -98,7 +101,10 @@ fun Player.toEntity(clubId: Long? = null): PlayerEntity = PlayerEntity(
     disciplineJson = PlayerDisciplineRecord(
         pendingYellows = pendingYellows.mapKeys { (id, _) -> id.value },
         suspensions = suspensions.map { SuspensionRecord(it.competitionId.value, it.matchesLeft) },
-    ).takeUnless { it.isClean }?.let { disciplineFormat.encodeToString(PlayerDisciplineRecord.serializer(), it) },
+    ).takeUnless { it.isClean }?.let { recordFormat.encodeToString(PlayerDisciplineRecord.serializer(), it) },
+    careerJson = career.takeIf { it.isNotEmpty() }
+        ?.map { CareerSpellRecord(it.clubId.value, it.fromAge, it.untilAge) }
+        ?.let { recordFormat.encodeToString(it) },
 )
 
 /**
@@ -117,7 +123,17 @@ private data class PlayerDisciplineRecord(
 @Serializable
 private data class SuspensionRecord(val competitionId: String, val matchesLeft: Int)
 
-private val disciplineFormat = Json { ignoreUnknownKeys = true }
+/** Formato da coluna `career_json` (issue #142) — tipo próprio, pelo mesmo motivo acima. */
+@Serializable
+private data class CareerSpellRecord(val clubId: Long, val fromAge: Int, val untilAge: Int? = null)
+
+/** Coluna nula → carreira vazia. `decodeFromString<T>` é `reified`: o tipo da lista vem do parâmetro, sem `TypeReference`. */
+private fun PlayerEntity.career(): List<CareerSpell> =
+    careerJson?.let { recordFormat.decodeFromString<List<CareerSpellRecord>>(it) }
+        .orEmpty()
+        .map { CareerSpell(ClubId(it.clubId), it.fromAge, it.untilAge) }
+
+private val recordFormat = Json { ignoreUnknownKeys = true }
 
 /**
  * Colunas → `sealed Availability`. A convocação (issue #134) vem primeiro: as
@@ -177,7 +193,7 @@ private val LEGACY_CONTRACT_END: LocalDate = LocalDate.of(2028, 12, 31)
 
 /** Coluna nula (ficha limpa ou linha anterior à issue) → registro vazio. */
 private fun PlayerEntity.discipline(): PlayerDisciplineRecord =
-    disciplineJson?.let { disciplineFormat.decodeFromString(PlayerDisciplineRecord.serializer(), it) }
+    disciplineJson?.let { recordFormat.decodeFromString(PlayerDisciplineRecord.serializer(), it) }
         ?: PlayerDisciplineRecord()
 
 private fun PositionEnum.toDomain(): Position = when (this) {

@@ -1,3 +1,4 @@
+import { minorTransferMessage } from '../api/errorMessages'
 import { formatMoney } from '../domain/formatters'
 import { preContractLabel, refusalMessage } from '../domain/contractOffers'
 import { registrationLimitMessage, windowClosedMessage } from '../domain/transferWindow'
@@ -69,6 +70,13 @@ function feedbackOf(result: TransferResult): Feedback {
         color: 'border-amber-700/50 bg-amber-900/20 text-amber-200',
         title: 'Jogador comprometido',
         body: `${preContractLabel(result.preContract)}. Ele não pode mais ser vendido.`,
+      }
+    // Só a contratação esbarra na idade (issue #142); aqui, pelo `switch` exaustivo.
+    case 'MinorInternationalTransfer':
+      return {
+        color: 'border-amber-700/50 bg-amber-900/20 text-amber-200',
+        title: 'Menor de idade',
+        body: minorTransferMessage(result.minAge),
       }
   }
 }

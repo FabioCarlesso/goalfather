@@ -86,12 +86,18 @@ export function transferErrorMessage(result: Exclude<TransferResult, { type: 'Su
       return refusalMessage(result)
     case 'PreContractSigned':
       return preContractSignedMessage(result.preContract)
+    case 'MinorInternationalTransfer':
+      return minorTransferMessage(result.minAge)
   }
 }
 
 /** Ele já se comprometeu com outro clube (issue #141). */
 const preContractSignedMessage = (preContract: PreContract): string =>
   `O jogador já está comprometido: ${preContractLabel(preContract)}.`
+
+/** Menor de idade entre países (issue #142): a idade mínima vem do backend. */
+export const minorTransferMessage = (minAge: number): string =>
+  `Menores de ${minAge} anos não podem se transferir para outro país.`
 
 /** Erros de negócio do pré-contrato (issue #141), que chegam no 200. */
 export function preContractErrorMessage(result: Exclude<PreContractResult, { type: 'Signed' }>): string {
@@ -100,6 +106,8 @@ export function preContractErrorMessage(result: Exclude<PreContractResult, { typ
       return `Ele só pode assinar pré-contrato a partir de ${formatGameDate(result.eligibleFrom)}.`
     case 'PreContractSigned':
       return preContractSignedMessage(result.preContract)
+    case 'MinorInternationalTransfer':
+      return minorTransferMessage(result.minAge)
     case 'PlayerRefused':
       return refusalMessage(result)
     case 'PlayerNotAvailable':
@@ -181,5 +189,7 @@ export function offerErrorMessage(
       return refusalMessage(result)
     case 'PreContractSigned':
       return preContractSignedMessage(result.preContract)
+    case 'MinorInternationalTransfer':
+      return minorTransferMessage(result.minAge)
   }
 }

@@ -3,12 +3,14 @@ package com.carlesso.goalfather.adapter.`in`.web
 import com.carlesso.goalfather.adapter.`in`.web.dto.CreateOfferRequest
 import com.carlesso.goalfather.adapter.`in`.web.dto.ErrorResponse
 import com.carlesso.goalfather.adapter.`in`.web.dto.INVALID_CONTRACT_OFFER
+import com.carlesso.goalfather.adapter.`in`.web.dto.SolidarityPaymentDto
 import com.carlesso.goalfather.adapter.`in`.web.dto.TransferOfferDto
 import com.carlesso.goalfather.adapter.`in`.web.dto.TransferOfferResultDto
 import com.carlesso.goalfather.adapter.`in`.web.dto.toDto
 import com.carlesso.goalfather.application.metrics.GoalfatherMetrics
 import com.carlesso.goalfather.application.port.`in`.TransferOfferUseCase
 import com.carlesso.goalfather.application.port.out.ClubRepository
+import com.carlesso.goalfather.application.port.out.SolidarityRepository
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.OfferId
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController
 class OfferController(
     private val offers: TransferOfferUseCase,
     private val clubRepo: ClubRepository,
+    private val solidarity: SolidarityRepository,
     private val meterRegistry: MeterRegistry,
     // `TransferOfferResultDto` é sealed: sai pelo kotlinx (`okJson`) para levar
     // o `type` do contrato — com `ResponseEntity<Any>` o Spring usaria o Jackson.
@@ -52,6 +55,20 @@ class OfferController(
         val club = clubRepo.findById(ClubId(id)) ?: return clubNotFound(ClubId(id))
         if (club.ownerId != userId) return forbidden()
         return json.okJson<List<TransferOfferDto>>(offers.offersOf(club.id).map { it.toDto() })
+    }
+
+    /**
+     * Extrato de solidariedade do clube (issue #142): o que recebeu como formador
+     * e o que saiu das vendas internacionais dele. Só o dono lê, como as propostas.
+     */
+    @GetMapping("/api/clubs/{id}/solidarity-payments")
+    suspend fun listSolidarityPayments(
+        @PathVariable id: Long,
+        @AuthenticationPrincipal userId: Long,
+    ): ResponseEntity<Any> {
+        val club = clubRepo.findById(ClubId(id)) ?: return clubNotFound(ClubId(id))
+        if (club.ownerId != userId) return forbidden()
+        return json.okJson<List<SolidarityPaymentDto>>(solidarity.findByClub(club.id).map { it.toDto() })
     }
 
     @PostMapping("/api/offers")

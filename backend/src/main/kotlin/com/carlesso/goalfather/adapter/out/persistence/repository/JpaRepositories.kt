@@ -13,6 +13,7 @@ import com.carlesso.goalfather.adapter.out.persistence.entity.SeasonHistoryEntit
 import com.carlesso.goalfather.adapter.out.persistence.entity.SeasonHistoryId
 import com.carlesso.goalfather.adapter.out.persistence.entity.ContinentalEditionEntity
 import com.carlesso.goalfather.adapter.out.persistence.entity.ContinentalEditionId
+import com.carlesso.goalfather.adapter.out.persistence.entity.SolidarityPaymentEntity
 import com.carlesso.goalfather.adapter.out.persistence.entity.StandingsEntity
 import com.carlesso.goalfather.adapter.out.persistence.entity.StandingsId
 import com.carlesso.goalfather.adapter.out.persistence.entity.TransferOfferEntity
@@ -69,6 +70,15 @@ interface ClubJpaRepository : JpaRepository<ClubEntity, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update ClubEntity c set c.trainingFocus = :focus, c.version = c.version + 1 where c.id = :id")
     fun updateTrainingFocus(@Param("id") id: Long, @Param("focus") focus: String): Int
+
+    /**
+     * Crédito de solidariedade (issue #142): soma no banco, sem leitura prévia,
+     * então o clube formador nunca faz a transferência conflitar. O bump da
+     * versão avisa quem leu o caixa antes, como nos ajustes de coluna acima.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update ClubEntity c set c.cash = c.cash + :amount, c.version = c.version + 1 where c.id = :id")
+    fun creditCash(@Param("id") id: Long, @Param("amount") amount: Long): Int
 
     /**
      * Devolve o clube à IA (issue #62) — a direção inversa do claim da issue
@@ -250,6 +260,15 @@ interface TransferOfferJpaRepository : JpaRepository<TransferOfferEntity, Long> 
         @Param("amount") amount: Long,
         @Param("counterAmount") counterAmount: Long?,
     ): Int
+}
+
+/** Extrato de solidariedade (issue #142). */
+interface SolidarityPaymentJpaRepository : JpaRepository<SolidarityPaymentEntity, Long> {
+    @Query(
+        "select p from SolidarityPaymentEntity p " +
+            "where p.receiverClubId = :clubId or p.sellerClubId = :clubId order by p.id desc",
+    )
+    fun findRecentByClub(@Param("clubId") clubId: Long, page: Pageable): List<SolidarityPaymentEntity>
 }
 
 interface StandingsJpaRepository : JpaRepository<StandingsEntity, StandingsId> {

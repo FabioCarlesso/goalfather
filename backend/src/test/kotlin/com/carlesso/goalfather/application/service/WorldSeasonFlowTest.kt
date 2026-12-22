@@ -28,6 +28,7 @@ import com.carlesso.goalfather.domain.model.Position
 import com.carlesso.goalfather.domain.model.Round
 import com.carlesso.goalfather.domain.model.RoundStatus
 import com.carlesso.goalfather.domain.model.SeasonRecord
+import com.carlesso.goalfather.domain.model.SolidarityPayment
 import com.carlesso.goalfather.domain.model.Standings
 import com.carlesso.goalfather.domain.model.TrainingFocus
 import com.carlesso.goalfather.domain.model.TransferOffer
@@ -266,6 +267,7 @@ class WorldSeasonFlowTest {
             seller: Club,
             buyer: Club,
             rivals: List<TransferOffer>,
+            solidarity: List<SolidarityPayment>,
         ): TransferCompletion = TransferCompletion.OfferNoLongerPending
     }
 

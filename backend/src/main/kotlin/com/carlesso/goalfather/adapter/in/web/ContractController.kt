@@ -105,6 +105,8 @@ class ContractController(
         is PreContractResult.SquadFull -> PreContractResultDto.SquadFull(maxSize)
         is PreContractResult.SellerSquadInvalid -> PreContractResultDto.SellerSquadInvalid(violation, minSquadSize)
         PreContractResult.NoTransferWindow -> PreContractResultDto.TransferWindowClosed()
+        is PreContractResult.MinorInternationalTransfer ->
+            PreContractResultDto.MinorInternationalTransfer(playerId.value, minAge)
         is PreContractResult.Conflict -> PreContractResultDto.Conflict(clubId.value)
     }
 

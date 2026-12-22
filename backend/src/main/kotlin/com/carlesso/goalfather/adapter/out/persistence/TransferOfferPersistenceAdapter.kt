@@ -6,6 +6,8 @@ import com.carlesso.goalfather.adapter.out.persistence.mapper.counterAmountColum
 import com.carlesso.goalfather.adapter.out.persistence.mapper.expiryReasonColumn
 import com.carlesso.goalfather.adapter.out.persistence.mapper.toDomain
 import com.carlesso.goalfather.adapter.out.persistence.mapper.toEntity
+import com.carlesso.goalfather.adapter.out.persistence.repository.ClubJpaRepository
+import com.carlesso.goalfather.adapter.out.persistence.repository.SolidarityPaymentJpaRepository
 import com.carlesso.goalfather.adapter.out.persistence.repository.TransferOfferJpaRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
 import com.carlesso.goalfather.application.port.out.TransferCompletion
@@ -14,6 +16,7 @@ import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
 import com.carlesso.goalfather.domain.model.OfferId
 import com.carlesso.goalfather.domain.model.PlayerId
+import com.carlesso.goalfather.domain.model.SolidarityPayment
 import com.carlesso.goalfather.domain.model.TransferOffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,9 +89,10 @@ class TransferOfferPersistenceAdapter(
         seller: Club,
         buyer: Club,
         rivals: List<TransferOffer>,
+        solidarity: List<SolidarityPayment>,
     ): TransferCompletion = withContext(Dispatchers.IO) {
         try {
-            tx.completeTransfer(accepted, seller, buyer, rivals)
+            tx.completeTransfer(accepted, seller, buyer, rivals, solidarity)
         } catch (_: ConcurrencyFailureException) {
             TransferCompletion.Conflict(seller.id)
         }
@@ -109,6 +113,8 @@ private val OPEN: List<String> = listOf(TransferOfferEntity.PENDING, TransferOff
 class TransferOfferTransaction(
     private val offerRepo: TransferOfferJpaRepository,
     private val clubSaveTx: ClubSaveTransaction,
+    private val clubRepo: ClubJpaRepository,
+    private val solidarityRepo: SolidarityPaymentJpaRepository,
 ) {
 
     @Transactional
@@ -129,6 +135,9 @@ class TransferOfferTransaction(
      *   mesma ordem, em vez de cada um segurar o seu e esperar o do outro
      *   (deadlock).
      *
+     * Os formadores da solidariedade (issue #142) entram na MESMA fila de ids: o
+     * crédito deles também trava a linha do clube.
+     *
      * O `ClubSaveTransaction.save` participa DESTA transação (propagação
      * `REQUIRED`), então o seu "gravou" só vale no commit daqui. Nos desfechos
      * de falha, `setRollbackOnly` desfaz o que já foi gravado e o método
@@ -140,13 +149,24 @@ class TransferOfferTransaction(
         seller: Club,
         buyer: Club,
         rivals: List<TransferOffer>,
+        solidarity: List<SolidarityPayment>,
     ): TransferCompletion {
-        for (club in listOf(seller, buyer).sortedBy { it.id.value }) {
-            when (val saved = clubSaveTx.save(club)) {
-                is ClubSaveResult.Saved -> Unit
-                is ClubSaveResult.Conflict -> return rollback(TransferCompletion.Conflict(saved.clubId))
+        val parties = listOf(seller, buyer).associateBy { it.id }
+        // Repasse a um dos dois lados já está no caixa que ele traz: só os
+        // terceiros são creditados aqui.
+        val credits = solidarity.filter { it.receiverClubId !in parties }.associateBy { it.receiverClubId }
+        for (id in (parties.keys + credits.keys).sortedBy { it.value }) {
+            parties[id]?.let { club ->
+                when (val saved = clubSaveTx.save(club)) {
+                    is ClubSaveResult.Saved -> Unit
+                    is ClubSaveResult.Conflict -> return rollback(TransferCompletion.Conflict(saved.clubId))
+                }
+            }
+            credits[id]?.let { payment ->
+                check(clubRepo.creditCash(id.value, payment.amount.cents) == 1) { "clube formador $id sumiu no meio da transferência" }
             }
         }
+        solidarityRepo.saveAll(solidarity.map { it.toEntity() })
         if (offerRepo.saveIfPending(accepted) == 0) return rollback(TransferCompletion.OfferNoLongerPending)
 
         // Rival que já não estava pendente (recusada, retirada) fica como está:

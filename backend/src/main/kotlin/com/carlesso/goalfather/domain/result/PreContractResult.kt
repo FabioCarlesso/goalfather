@@ -42,4 +42,10 @@ sealed interface PreContractResult {
 
     /** Lock otimista do clube atual (issue #89) que sobreviveu ao retry: nada foi aplicado. */
     data class Conflict(val clubId: ClubId) : PreContractResult
+
+    /**
+     * Menor de 18 anos entre países (issue #142): a FIFA proíbe, e o jogo não
+     * tem exceções. [minAge] viaja junto para a UI dizer a regra sem conhecê-la.
+     */
+    data class MinorInternationalTransfer(val playerId: PlayerId, val minAge: Int) : PreContractResult
 }

@@ -4,8 +4,10 @@ import com.carlesso.goalfather.adapter.`in`.web.dto.AuthResponse
 import com.carlesso.goalfather.application.port.`in`.AiSellerDesk
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
+import com.carlesso.goalfather.domain.model.CareerSpell
 import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
+import com.carlesso.goalfather.domain.model.Countries
 import com.carlesso.goalfather.domain.model.Position
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.PlayerId
@@ -212,6 +214,35 @@ class OfferMvcTest {
         val missing = post("/api/offers/999999999/accept", seller.token)
         assertEquals(404, missing.status)
         assertEquals("OFFER_NOT_FOUND", missing.jsonBody().getValue("code").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `menor entre paises volta MinorInternationalTransfer, e o extrato de solidariedade e so do dono (issue 142)`() {
+        val seller = manager(971_061)
+        val buyer = manager(971_062)
+        runBlocking {
+            val selling = clubRepo.findById(ClubId(seller.clubId))!!
+            val young = selling.squad.map { if (it.id.value == seller.clubId * 100 + 5) it.copy(age = 17) else it.copy(age = 25) }
+            // O formador é um terceiro clube, e o outro jogador de linha (6) passou por ele.
+            val former = ClubId(aiClub(971_063))
+            val squad = young.map {
+                if (it.id.value == seller.clubId * 100 + 6) it.copy(career = listOf(CareerSpell(former, 12, 23), CareerSpell(selling.id, 23))) else it
+            }
+            assertIs<ClubSaveResult.Saved>(clubRepo.save(selling.copy(squad = squad)))
+            val buying = clubRepo.findById(ClubId(buyer.clubId))!!
+            assertIs<ClubSaveResult.Saved>(clubRepo.save(buying.copy(country = Countries.ENGLAND)))
+        }
+
+        val refused = post("/api/offers", buyer.token, createBody(buyer, seller, playerN = 5))
+        assertEquals(200, refused.status)
+        assertEquals("MinorInternationalTransfer", refused.jsonBody().type())
+        assertEquals(18, refused.jsonBody().getValue("minAge").jsonPrimitive.int)
+
+        val empty = get("/api/clubs/${seller.clubId}/solidarity-payments", seller.token)
+        assertEquals(200, empty.status)
+        assertEquals("[]", empty.contentAsString)
+        assertEquals(403, get("/api/clubs/${seller.clubId}/solidarity-payments", buyer.token).status)
+        assertEquals(404, get("/api/clubs/999999999/solidarity-payments", buyer.token).status)
     }
 
     // ─── Vendedor da IA (issue #140) ────────────────────────────────────

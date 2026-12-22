@@ -2,7 +2,8 @@
 // domain/rules/TransferOfferRules.kt e das transições de TransferOffer.kt.
 // Descartável junto do resto do mock quando o backend for o único alvo.
 
-import type { Player, TransferOffer, TransferOfferResult } from '../domain/types'
+import { ADULT_AGE, isMinorInternational } from './internationalTransfers'
+import type { Country, Player, TransferOffer, TransferOfferResult } from '../domain/types'
 
 export const OFFER_DEADLINE_SLOTS = 3
 export const MIN_OFFER_CENTS = 200_00
@@ -17,6 +18,7 @@ export interface OfferClub {
   cash: number
   squad: Player[]
   ownerId?: number | null
+  country?: Pick<Country, 'code'>
 }
 
 /** Espelha `squadViolationAfterSale`: o goleiro só conta quando é ELE que sai. */
@@ -33,6 +35,10 @@ export function offerBlocker(buyer: OfferClub, seller: OfferClub, playerId: numb
   if (amount < MIN_OFFER_CENTS) return { type: 'InvalidAmount', minimum: MIN_OFFER_CENTS }
   const target = seller.squad.find((p) => p.id === playerId)
   if (buyer.id === seller.id || !target) return { type: 'PlayerNotAvailable', playerId }
+  // Menor de idade entre países (issue #142).
+  if (isMinorInternational(target, seller.country?.code, buyer.country?.code)) {
+    return { type: 'MinorInternationalTransfer', playerId, minAge: ADULT_AGE }
+  }
   // Pré-contrato com um terceiro (issue #141); o próprio destino pode antecipar a chegada.
   const preContract = target.contract?.preContract
   if (preContract && preContract.clubId !== buyer.id) return { type: 'PreContractSigned', playerId, preContract }

@@ -1759,7 +1759,7 @@ no divisor do salário (`VALUE_PER_MONTHLY_SALARY`, 9.2).
   **Janela só doméstica:** recusa transferência entre países (vendedor de outro
   país) com `TransferWindowClosed` apontando a próxima abertura
   **internacional**; aceita dentro do país. Compra no mercado não tem país de
-  origem e passa (a transferência internacional de verdade é a #142).
+  origem e passa (a exceção é o menor de idade estrangeiro, ver 9.8).
 
   **Limite simplificado:** 1 registro por jogador por janela e 2 por temporada
   de registro do comprador (ano civil no Brasil; 1º/jun–31/mai na UEFA, porque
@@ -2056,6 +2056,49 @@ depois.
   desabilitados para quem já assinou.
 - **Cortes.** A IA oferecendo pré-contratos fica para a #143, como a issue
   permite: precisa das mesmas prioridades de elenco da compra ativa.
+
+#### 9.8 Transferência internacional — issue #142
+
+Entre países valem duas regras da FIFA: a proteção de menores e o mecanismo de
+solidariedade. As duas são puras (`domain/rules/InternationalTransferRules.kt`),
+e "internacional" é o país dos CLUBES, não o do jogador.
+
+- **Menor de 18 não sai do país.** `MinorInternationalTransfer(playerId,
+  minAge)` em `OfferResult`, `TransferResult` e `PreContractResult`. O jogo
+  **não tem exceções** (na vida real há família que se muda e fronteira). Na
+  proposta vale na criação e no fechamento; no pré-contrato, a idade na
+  assinatura. Para o **livre** não há clube de origem, então vale a
+  nacionalidade: o menor só assina no próprio país (qualquer das duas
+  nacionalidades). Sem isso, soltá-lo no mercado furaria a regra.
+- **Carreira.** `Player.career: List<CareerSpell>` (`clubId`, `fromAge`,
+  `untilAge?`). Em idades porque a idade só anda na virada: a diferença já é o
+  número de temporadas. Muda em `signed`/`released`, e só quando o clube muda.
+  Começa **vazia** para todo mundo, e vazia quer dizer "o clube atual o formou
+  desde os 12": a primeira saída materializa essa passagem. Assim o jogador do
+  pack não precisa de dado inventado nem a migration de backfill.
+- **Solidariedade.** `solidarityShares` divide 5% da taxa pelas temporadas
+  completas entre os 12 e os 23 anos. A divisão é inteira, e o resto vai para o
+  formador mais recente: a soma é sempre o fundo inteiro. Sem temporada de
+  formação conhecida, vale o vendedor. Venda nacional, livre do mercado e
+  pré-contrato (sem taxa) não geram repasse. Diferença para a FIFA: lá os anos
+  dos 12 aos 15 pesam metade; aqui todos pesam igual, como a issue pede.
+- **Quem paga.** O vendedor: recebe a taxa menos o que foi para os outros. A
+  parte dele, se também formou o jogador, fica no caixa e não vira repasse. O
+  comprador que formou o jogador recebe a parte de volta.
+- **Uma transação.** `completeTransfer` ganhou `solidarity`. Os formadores entram
+  na mesma fila de locks por id crescente e são creditados por UPDATE atômico
+  (`creditCash`), sem leitura prévia: um terceiro clube não faz a venda
+  conflitar. O UPDATE incrementa a versão, então quem leu o caixa antes
+  conflita em vez de apagar o crédito.
+- **Persistência.** `V30__international_transfers.sql`: `players.career_json`
+  (anulável) e a tabela `solidarity_payments`.
+- **API e UI.** `GET /api/clubs/{id}/solidarity-payments` (só o dono): o que o
+  clube recebeu e o que saiu das vendas dele, em um cartão da aba Finanças. O
+  extrato da rodada (`RoundFinance`) não serve: não é persistido, e a venda
+  acontece fora da rodada. Ao contratar, a UI avisa quando o estrangeiro passaria do
+  `foreignPlayerLimit`; é só aviso, porque o limite é de escalação (#130).
+- **Fora do escopo.** Compensação por formação no primeiro contrato e
+  passaporte europeu.
 
 ---
 

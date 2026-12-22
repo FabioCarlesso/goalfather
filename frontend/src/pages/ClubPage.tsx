@@ -9,6 +9,7 @@ import { useMyClubId } from '../auth/useMyClubId'
 import { CURRENCY_SYMBOL, formatMoney } from '../domain/formatters'
 import type { Club, ContractOffer, Player, PlayerRefused } from '../domain/types'
 import { ContractOfferModal } from '../components/ContractOfferModal'
+import { ForeignLimitNotice } from '../components/ForeignLimitNotice'
 import { ContractTermsFields } from '../components/ContractTermsFields'
 import { PlayerRefusalNotice } from '../components/PlayerRefusalNotice'
 import { MIN_CONTRACT_SALARY_CENTS, offerMeetingRefusal } from '../domain/contractOffers'
@@ -71,6 +72,8 @@ const initialTermsFor = (player: Player): ContractOffer => ({
  */
 function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
   const create = useCreateOffer(myClubId)
+  // O meu elenco, para o aviso de limite de estrangeiros (issue #142).
+  const { data: myClub } = useClub(myClubId)
   const [selected, setSelected] = useState<Player | null>(null)
   const [reais, setReais] = useState(MIN_OFFER_CENTS / 100)
   const [terms, setTerms] = useState<ContractOffer>({ salary: MIN_CONTRACT_SALARY_CENTS, years: 3 })
@@ -114,6 +117,7 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
             Fechado o acordo, o valor sai do seu caixa e o jogador entra no seu
             elenco com o contrato abaixo — que ele precisa aceitar antes.
           </p>
+          <ForeignLimitNotice player={selected} club={myClub} />
           {clause != null && (
             <p className="text-sm text-slate-300">
               Cláusula de rescisão no {seller.name}:{' '}
@@ -195,6 +199,7 @@ function OfferForm({ seller, myClubId }: { seller: Club; myClubId: number }) {
           player={preContracting}
           current={seller}
           myClubId={myClubId}
+          myClub={myClub}
           onClose={() => setPreContracting(null)}
         />
       )}
@@ -206,10 +211,11 @@ const ACTION_CLASS =
   'rounded-md border border-slate-700 hover:border-emerald-600 hover:text-emerald-300 disabled:opacity-50 px-2 py-1 text-xs text-slate-400 transition-colors'
 
 /** Oferta de pré-contrato (issue #141): só os termos do jogador — o clube atual não opina nem recebe. */
-function PreContractModal({ player, current, myClubId, onClose }: {
+function PreContractModal({ player, current, myClubId, myClub, onClose }: {
   player: Player
   current: Club
   myClubId: number
+  myClub: Club | undefined
   onClose: () => void
 }) {
   const sign = useSignPreContract(myClubId)
@@ -227,6 +233,7 @@ function PreContractModal({ player, current, myClubId, onClose }: {
             Aceitando, ele fica no {current.name} até o contrato acabar e chega ao
             seu clube, sem taxa, na primeira janela depois disso.
           </p>
+          <ForeignLimitNotice player={player} club={myClub} />
         </div>
       }
       initialOffer={initialTermsFor(player)}

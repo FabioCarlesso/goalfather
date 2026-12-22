@@ -2,6 +2,7 @@ package com.carlesso.goalfather.application.service
 
 import com.carlesso.goalfather.test.GENEROUS_TERMS
 import com.carlesso.goalfather.domain.model.ContractOffer
+import com.carlesso.goalfather.domain.model.Countries
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.rules.RefusalReason
 import com.carlesso.goalfather.domain.rules.salaryDemand
@@ -46,6 +47,21 @@ class BuyPlayerServiceTest {
         coEvery { currentStandings() } returns emptyList()
     }
     private val service = BuyPlayerService(clubRepo, marketRepo, leagueRepo, InMemoryCatalogRepository(emptyList()), squadMaxSize = 25)
+
+    @Test
+    fun `menor livre de outro pais e recusado antes de tocar no caixa (issue 142)`() = runTest {
+        val target = makePlayer(99, Position.FW).copy(age = 17, nationality = Countries.ENGLAND)
+        coEvery { clubRepo.findById(ClubId(1)) } returns makeClub(cash = 1_000_000_00, squadSize = 11)
+        coEvery { marketRepo.findEntry(PlayerId(99)) } returns MarketEntry(player = target, price = 400_000_00.cents)
+
+        val terms = ContractOffer(Money.dollars(50_000), years = 3, releaseClause = Money.dollars(2_000_000))
+        assertEquals(
+            TransferResult.MinorInternationalTransfer(PlayerId(99), minAge = 18),
+            service.execute(ClubId(1), PlayerId(99), terms),
+        )
+        coVerify(exactly = 0) { marketRepo.claim(any()) }
+        coVerify(exactly = 0) { clubRepo.save(any()) }
+    }
 
     @Test
     fun `compra bem-sucedida debita caixa, adiciona ao elenco e remove do mercado`() = runTest {
