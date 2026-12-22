@@ -24,7 +24,12 @@ RUN gradle --no-daemon clean bootJar
 
 # ─── Runtime stage ────────────────────────────────────────────────────────
 # JRE Alpine (~små) — imagem final enxuta, sem Gradle nem fontes.
-FROM eclipse-temurin:21-jre-alpine AS runtime
+# Tag FIXA + digest (issue #159), não a flutuante `21-jre-alpine`: o build fica
+# reproduzível e uma imagem velha no cache local não passa despercebida.
+# 21.0.13.1 é a primeira 21 corrigida da CVE-2026-114938 ("Java4Shell").
+# O digest é o do índice multi-arch (amd64 + arm64). Para atualizar:
+#   docker buildx imagetools inspect eclipse-temurin:<tag>
+FROM eclipse-temurin:21.0.13.1_2-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70 AS runtime
 WORKDIR /app
 
 # Usuário não-root.
@@ -43,7 +48,13 @@ EXPOSE 8080
 # Configuração via ambiente (profile prod lê DB_URL/DB_USER/DB_PASSWORD):
 #   docker run -e SPRING_PROFILES_ACTIVE=prod -e DB_URL=... goalfather-backend
 ENV SPRING_PROFILES_ACTIVE=""
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
+# -XX:-UseBASE64Intrinsics (issue #159): defesa em profundidade contra a
+# CVE-2026-114938, que está no intrínseco do JIT para java.util.Base64 em
+# x86-64 com AVX-512 VBMI. Desligar o intrínseco faz o Base64 rodar em Java
+# puro; o custo é desprezível (o app decodifica pouco Base64, basicamente o
+# JWT). A flag existe em x86 e ARM, ao contrário de -XX:UseAVX=2, que impede a
+# JVM de subir em ARM. Pode sair quando todo ambiente rodar JDK >= 21.0.13.1.
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:-UseBASE64Intrinsics"
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \
     CMD wget -qO- http://localhost:8080/actuator/health || exit 1
