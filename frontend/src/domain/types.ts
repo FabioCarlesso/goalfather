@@ -103,6 +103,9 @@ export type RenewalResult  = components['schemas']['RenewalResult']
 export type PreContract        = components['schemas']['PreContract']
 export type PreContractRequest = components['schemas']['PreContractRequest']
 export type PreContractResult  = components['schemas']['PreContractResult']
+// Transferência internacional (issue #142).
+export type MinorInternationalTransfer = components['schemas']['MinorInternationalTransfer']
+export type SolidarityPayment          = components['schemas']['SolidarityPayment']
 
 // Auth (issue #18) + seleção de clube (issue #19)
 export type AuthUser        = components['schemas']['AuthUser']

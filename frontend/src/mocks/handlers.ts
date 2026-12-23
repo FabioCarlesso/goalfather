@@ -3,6 +3,8 @@
 // Quando o backend Spring tiver o controller correspondente pronto, basta
 // remover/comentar o handler aqui e o app passa a falar com o backend real.
 
+import { ADULT_AGE, careerOnLeaving, solidarityShares } from './internationalTransfers'
+import type { SolidarityPayment } from '../domain/types'
 import { http, HttpResponse, delay, ws } from 'msw'
 import {
   state,
@@ -351,13 +353,22 @@ function closeDeal(offer: TransferOffer, amount: number): TransferOfferResult {
   // Assina os termos que o jogador aceitou na proposta (issue #138).
   const selling = seller.squad.find((p) => p.id === offer.playerId)!
   const player = offer.contract ? signedWith(selling, buyer, offer.contract) : selling
+  // Solidariedade (issue #142): a parte do próprio vendedor fica com ele.
+  const solidarity = solidarityPaymentsOf(selling, seller, buyer, amount)
+  const handedOver = solidarity.reduce((sum, p) => sum + p.amount, 0)
   state.clubs[seller.id] = {
     ...seller,
-    cash: seller.cash + amount,
+    cash: seller.cash + amount - handedOver,
     squad: seller.squad.filter((p) => p.id !== player.id),
   }
   state.clubs[buyer.id] = { ...buyer, cash: buyer.cash - amount, squad: [...buyer.squad, player] }
+  for (const payment of solidarity) {
+    const receiver = state.clubs[payment.receiverClubId]!
+    state.clubs[receiver.id] = { ...receiver, cash: receiver.cash + payment.amount }
+  }
+  state.solidarityPayments = [...solidarity.toReversed(), ...state.solidarityPayments]
   recordRegistration(player.id)
+  recordMove(selling, seller.id, buyer.id)
 
   const accepted: TransferOffer = { ...offer, amount, status: { type: 'Accepted' } }
   state.offers = state.offers.map((o) => {
@@ -419,6 +430,29 @@ function recordRegistration(playerId: number): void {
   state.registrations[playerId] = [...(state.registrations[playerId] ?? []), today()]
 }
 
+/** Anota a troca de clube na carreira (issue #142). `null` = livre, de um lado ou do outro. */
+function recordMove(player: Player, from: number | null, to: number | null): void {
+  const past = state.careers[player.id] ?? []
+  const left = from === null ? past : careerOnLeaving(past, from, player.age)
+  state.careers[player.id] = to === null ? left : [...left, { clubId: to, fromAge: player.age }]
+}
+
+/** Espelha `TransferOfferService.solidarityPayments`: só os repasses que saem do vendedor. */
+function solidarityPaymentsOf(player: Player, seller: StoredClub, buyer: StoredClub, fee: number): SolidarityPayment[] {
+  if (seller.country.code === buyer.country.code) return []
+  return solidarityShares(state.careers[player.id] ?? [], player.age, seller.id, fee).flatMap((share) => {
+    const receiver = state.clubs[share.clubId]
+    if (!receiver || receiver.id === seller.id) return []
+    return [{
+      receiverClubId: receiver.id, receiverClubName: receiver.name,
+      playerId: player.id, playerName: player.name,
+      sellerClubId: seller.id, sellerClubName: seller.name,
+      buyerClubId: buyer.id, buyerClubName: buyer.name,
+      amount: share.amount, paidOn: today(),
+    }]
+  })
+}
+
 const registrationsOf = (playerId: number): string[] => state.registrations[playerId] ?? []
 
 // --- #138 Termos pessoais ---
@@ -461,6 +495,7 @@ function completePreContracts(): void {
       state.clubs[to.id] = { ...to, squad: [...to.squad, signedWith(player, to, terms)] }
       delete state.preContractTerms[player.id]
       recordRegistration(player.id)
+      recordMove(player, from.id, to.id)
     }
   }
 }
@@ -818,6 +853,12 @@ export const handlers = [
       const result: TransferResult = { type: 'PlayerNotAvailable', playerId: body.playerId }
       return HttpResponse.json(result)
     }
+    // Menor estrangeiro livre só assina no próprio país (issue #142).
+    if (entry.player.age < ADULT_AGE && isForeignAt(entry.player, club.country.code)) {
+      return HttpResponse.json(
+        { type: 'MinorInternationalTransfer', playerId: body.playerId, minAge: ADULT_AGE } satisfies TransferResult,
+      )
+    }
     // Janela e limite de registros (issue #137); do mercado não há país de origem.
     const windowBlock = registrationBlocker(club.country, null, today(), body.playerId, registrationsOf(body.playerId))
     if (windowBlock) return HttpResponse.json(windowBlock satisfies TransferResult)
@@ -847,6 +888,7 @@ export const handlers = [
     state.clubs[body.clubId] = updatedClub
     state.market = state.market.filter((e) => e.player.id !== body.playerId)
     recordRegistration(body.playerId)
+    recordMove(entry.player, null, body.clubId)
 
     const result: TransferResult = { type: 'Success', club: toClubResponse(updatedClub), player: signed }
     return HttpResponse.json(result)
@@ -885,6 +927,7 @@ export const handlers = [
     state.clubs[body.clubId] = updatedClub
     // Preço do valor de referência; anunciado, o jogador é livre (issue #136).
     const listed = releasedPlayer(player)
+    recordMove(player, body.clubId, null)
     state.market = [...state.market, { player: listed, price: marketListingPriceOf(marketValueOf(player)) }]
 
     return HttpResponse.json(
@@ -972,6 +1015,16 @@ export const handlers = [
     if (!club) return HttpResponse.json(notFound(`Clube ${params.id} não encontrado`), { status: 404 })
     if (club.ownerId !== requesterOf(request)) return HttpResponse.json(forbidden(), { status: 403 })
     const mine = state.offers.filter((o) => o.buyerClubId === club.id || o.sellerClubId === club.id)
+    return HttpResponse.json(mine.slice(0, 50))
+  }),
+
+  // ─── listSolidarityPayments (issue #142) ──────────────────────────────
+  http.get('/api/clubs/:id/solidarity-payments', async ({ params, request }) => {
+    await delay(SIMULATED_LATENCY_MS)
+    const club = loadClub(Number(params.id))
+    if (!club) return HttpResponse.json(notFound(`Clube ${params.id} não encontrado`), { status: 404 })
+    if (club.ownerId !== requesterOf(request)) return HttpResponse.json(forbidden(), { status: 403 })
+    const mine = state.solidarityPayments.filter((p) => p.receiverClubId === club.id || p.sellerClubId === club.id)
     return HttpResponse.json(mine.slice(0, 50))
   }),
 

@@ -39,7 +39,6 @@ import com.carlesso.goalfather.domain.rules.initialCash
 import com.carlesso.goalfather.domain.rules.initialTicketPrice
 import com.carlesso.goalfather.domain.rules.pricedFor
 import com.carlesso.goalfather.domain.rules.signContract
-import com.carlesso.goalfather.domain.rules.signed
 import com.carlesso.goalfather.domain.rules.startWorld
 import com.carlesso.goalfather.domain.rules.typicalContractSeasons
 import java.time.LocalDate
@@ -139,8 +138,10 @@ fun WorldPack.toInitialWorld(year: Int = startYear()): InitialWorld {
                 ).let { generated ->
                     // Contrato inicial (issue #136): duração pela idade, salário
                     // pelo valor. A seed é a do id do pack, como a dos atributos.
-                    generated.signed(
-                        initialContract(
+                    // `copy`, e não `signed`: quem nasce com o mundo não está
+                    // CHEGANDO ao clube. A carreira vazia diz isso (issue #142).
+                    generated.copy(
+                        employment = initialContract(
                             player = generated,
                             clubId = clubId,
                             span = contractSpanOf(profile.country),

@@ -76,6 +76,12 @@ data class Player(
     val pendingYellows: Map<@Serializable(with = CompetitionIdSerializer::class) CompetitionId, Int> = emptyMap(),
     /** Suspensões em vigor, no máximo uma por competição (issue #130). */
     val suspensions: List<Suspension> = emptyList(),
+    /**
+     * Clubes por que passou, do mais antigo ao atual (issue #142), registrados a
+     * partir da primeira troca de clube no jogo. Vazia = nunca trocou: vale o
+     * clube atual como formador (ver `InternationalTransferRules.kt`).
+     */
+    val career: List<CareerSpell> = emptyList(),
 ) {
     val star: Boolean get() = overall >= 82
 

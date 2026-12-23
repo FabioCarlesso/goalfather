@@ -133,6 +133,11 @@ sealed interface TransferOfferResultDto {
     @Serializable
     @SerialName("PreContractSigned")
     data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : TransferOfferResultDto
+
+    /** Menor de 18 entre países (issue #142) — mesmo schema do mercado. */
+    @Serializable
+    @SerialName("MinorInternationalTransfer")
+    data class MinorInternationalTransfer(val playerId: Long, val minAge: Int) : TransferOfferResultDto
 }
 
 fun TransferOffer.toDto(): TransferOfferDto = TransferOfferDto(
@@ -176,4 +181,6 @@ fun OfferResult.Rejection.toDto(): TransferOfferResultDto = when (this) {
         refusal.maxYears,
     )
     is OfferResult.PreContractSigned -> TransferOfferResultDto.PreContractSigned(playerId.value, preContract.toDto())
+    is OfferResult.MinorInternationalTransfer ->
+        TransferOfferResultDto.MinorInternationalTransfer(playerId.value, minAge)
 }

@@ -91,6 +91,9 @@ fun offerBlocker(
     return when {
         amount < MIN_OFFER_CENTS -> OfferResult.InvalidAmount(minimum = MIN_OFFER_CENTS)
         buyer.id == seller.id || target == null -> OfferResult.PlayerNotAvailable(playerId)
+        // Definitivo como o jogador fora do elenco: nenhum valor resolve (issue #142).
+        isMinorInternationalTransfer(target, seller, buyer) ->
+            OfferResult.MinorInternationalTransfer(playerId, ADULT_AGE)
         signedElsewhere != null -> OfferResult.PreContractSigned(playerId, signedElsewhere)
         buyer.ownerId == null -> OfferResult.BuyerNotHuman(buyer.id)
         buyer.cash < amount -> OfferResult.InsufficientFunds(available = buyer.cash, required = amount)

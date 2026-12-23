@@ -5,14 +5,17 @@ import com.carlesso.goalfather.test.GENEROUS_TERMS
 import com.carlesso.goalfather.application.port.out.ClubRepository
 import com.carlesso.goalfather.application.port.out.ClubSaveResult
 import com.carlesso.goalfather.application.port.out.LeagueRepository
+import com.carlesso.goalfather.application.port.out.SolidarityRepository
 import com.carlesso.goalfather.application.port.out.TransferOfferRepository
 import com.carlesso.goalfather.application.service.TransferOfferService
 import com.carlesso.goalfather.application.service.today
 import com.carlesso.goalfather.domain.rules.aiAskingPrice
 import com.carlesso.goalfather.domain.rules.squadMarketValue
 import com.carlesso.goalfather.test.md
+import com.carlesso.goalfather.domain.model.CareerSpell
 import com.carlesso.goalfather.domain.model.Club
 import com.carlesso.goalfather.domain.model.ClubId
+import com.carlesso.goalfather.domain.model.Countries
 import com.carlesso.goalfather.domain.model.ExpiryReason
 import com.carlesso.goalfather.domain.model.OfferStatus
 import com.carlesso.goalfather.domain.model.Player
@@ -43,13 +46,14 @@ import kotlin.test.assertTrue
  * O service é montado aqui com os repositórios REAIS de clube e proposta e uma
  * liga falsa sem rodada: o contexto Spring é compartilhado com outros testes,
  * que podem deixar a rodada corrente `InProgress` — e a guarda da rodada não é
- * o assunto deste teste. Ids na faixa 970_xxx, sem colidir com seed nem vizinhos.
+ * o assunto deste teste. Ids nas faixas 970_xxx e 974_xxx (solidariedade), sem colidir com seed nem vizinhos.
  */
 @SpringBootTest
 class TransferOfferConcurrencyIntegrationTest {
 
     @Autowired private lateinit var clubRepo: ClubRepository
     @Autowired private lateinit var offerRepo: TransferOfferRepository
+    @Autowired private lateinit var solidarityRepo: SolidarityRepository
 
     private val noRound: LeagueRepository = mockk {
         coEvery { findLatest() } returns null
@@ -123,6 +127,93 @@ class TransferOfferConcurrencyIntegrationTest {
         assertEquals(buyer.cash - 750_000_00.cents, buyerAfter.cash)
         assertEquals(seller.cash + 750_000_00.cents, sellerAfter.cash)
         assertEquals(OfferStatus.Accepted, offerRepo.findById(pending.id)!!.status)
+    }
+
+    // ─── Solidariedade (issue #142) ─────────────────────────────────────────
+
+    /**
+     * [seller] com a carreira do jogador de linha 5 trocada por [career], já
+     * gravada — a mesma ida e volta pela coluna `career_json` do jogo real.
+     */
+    private fun withCareer(seller: Club, vararg career: CareerSpell): Club = runBlocking {
+        val target = seller.lineMember(5)
+        val changed = seller.copy(squad = seller.squad.map { if (it.id == target.id) it.copy(age = 25, career = career.toList()) else it })
+        assertIs<ClubSaveResult.Saved>(clubRepo.save(changed)).club
+    }
+
+    private fun inEngland(club: Club): Club = runBlocking {
+        assertIs<ClubSaveResult.Saved>(clubRepo.save(club.copy(country = Countries.ENGLAND))).club
+    }
+
+    @Test
+    fun `venda internacional reparte 5 por cento entre os formadores e o caixa de cada clube bate`() = runBlocking {
+        // Ids fora de ordem de propósito: um formador antes e outro depois dos dois lados.
+        val firstFormer = newHumanClub(974_001, cash = 10_00, ownerId = null)
+        val seller = withCareer(
+            newHumanClub(974_002, cash = 1_000_00),
+            CareerSpell(ClubId(974_001), 12, 16),
+            CareerSpell(ClubId(974_004), 16, 20),
+            CareerSpell(ClubId(974_002), 20),
+        )
+        val buyer = inEngland(newHumanClub(974_003))
+        val lastFormer = newHumanClub(974_004, cash = 0)
+        val target = seller.lineMember(5)
+
+        // 5% de US$ 200.000,20 = 1.000.001 centavos: três partes de 333.333 e
+        // 2 centavos de resto, que ficam com o formador mais recente (o vendedor).
+        val fee = 200_000_20L
+        val pending = offer(buyer, seller, target, amount = fee)
+        assertIs<OfferResult.Success>(service.accept(pending.id, requesterId = seller.ownerId!!))
+
+        assertEquals((10_00L + 333_333L).cents, club(firstFormer.id).cash)
+        assertEquals(333_333L.cents, club(lastFormer.id).cash)
+        assertEquals(seller.cash + (fee - 2 * 333_333L).cents, club(seller.id).cash)
+        assertEquals(buyer.cash - fee.cents, club(buyer.id).cash)
+
+        // A carreira sobrevive ao banco, com a passagem nova aberta no comprador.
+        val moved = club(buyer.id).squad.first { it.id == target.id }
+        assertEquals(listOf(CareerSpell(seller.id, 20, 25), CareerSpell(buyer.id, 25)), moved.career.takeLast(2))
+
+        // Extrato: o formador vê a receita; o vendedor vê os dois descontos.
+        val received = solidarityRepo.findByClub(lastFormer.id).single()
+        assertEquals(333_333L.cents, received.amount)
+        assertEquals("Proposta FC 974002", received.sellerClubName)
+        assertEquals(setOf(firstFormer.id, lastFormer.id), solidarityRepo.findByClub(seller.id).map { it.receiverClubId }.toSet())
+        assertTrue(solidarityRepo.findByClub(buyer.id).isEmpty())
+    }
+
+    @Test
+    fun `comprador que formou o jogador recebe a parte dele de volta`() = runBlocking {
+        val seller = withCareer(
+            newHumanClub(974_010, cash = 0),
+            CareerSpell(ClubId(974_011), 12, 18),
+            CareerSpell(ClubId(974_010), 18),
+        )
+        val buyer = inEngland(newHumanClub(974_011))
+        val pending = offer(buyer, seller, seller.lineMember(5), amount = 200_000_00)
+        assertIs<OfferResult.Success>(service.accept(pending.id, requesterId = seller.ownerId!!))
+
+        // Fundo de US$ 10.000, metade para cada um.
+        assertEquals(195_000_00L.cents, club(seller.id).cash)
+        assertEquals(buyer.cash - 195_000_00L.cents, club(buyer.id).cash)
+        assertEquals(5_000_00L.cents, solidarityRepo.findByClub(buyer.id).single().amount)
+    }
+
+    @Test
+    fun `venda nacional nao mexe no caixa de quem formou`() = runBlocking {
+        val former = newHumanClub(974_020, cash = 0, ownerId = null)
+        val seller = withCareer(
+            newHumanClub(974_021, cash = 0),
+            CareerSpell(former.id, 12, 20),
+            CareerSpell(ClubId(974_021), 20),
+        )
+        val buyer = newHumanClub(974_022)
+        val pending = offer(buyer, seller, seller.lineMember(5), amount = 200_000_00)
+        assertIs<OfferResult.Success>(service.accept(pending.id, requesterId = seller.ownerId!!))
+
+        assertEquals(200_000_00L.cents, club(seller.id).cash)
+        assertEquals(0L.cents, club(former.id).cash)
+        assertTrue(solidarityRepo.findByClub(former.id).isEmpty())
     }
 
     @Test

@@ -19,6 +19,7 @@ describe('DashboardPage', () => {
     if (seedClub) state.clubs[1] = seedClub
     state.market = seedMarket
     state.contractTalks = {}
+    state.solidarityPayments = []
     server.events.removeAllListeners()
   })
 
@@ -229,6 +230,22 @@ describe('DashboardPage', () => {
       expect(screen.getByText(/em vigor: US\$\s?18/)).toBeInTheDocument()
     })
     expect(screen.getByText('Preço atualizado ✓')).toBeInTheDocument()
+  })
+
+  it('o extrato de solidariedade separa o recebido do descontado (issue #142)', async () => {
+    const payment = {
+      playerId: 77, playerName: 'Caio Formado', buyerClubId: 50, buyerClubName: 'Arsenal', paidOn: '2026-07-20',
+    }
+    state.solidarityPayments = [
+      { ...payment, receiverClubId: 1, receiverClubName: 'Flamengo', sellerClubId: 2, sellerClubName: 'Palmeiras', amount: 5_000_00 },
+      { ...payment, receiverClubId: 2, receiverClubName: 'Palmeiras', sellerClubId: 1, sellerClubName: 'Flamengo', amount: 3_000_00 },
+    ]
+    renderDashboard('/dashboard/financas')
+    await clubHeading()
+
+    const items = within(await screen.findByRole('list', { name: 'Extrato de solidariedade' })).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent(/Palmeiras → Arsenal\+US\$\s?5/)
+    expect(items[1]).toHaveTextContent(/repasse ao Palmeiras−US\$\s?3/)
   })
 
   it('recusa preço fora da faixa antes de mandar (issue #59)', async () => {

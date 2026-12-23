@@ -16,9 +16,12 @@ import com.carlesso.goalfather.domain.model.Matchday
 import com.carlesso.goalfather.domain.model.Money
 import com.carlesso.goalfather.domain.model.OfferId
 import com.carlesso.goalfather.domain.model.OfferStatus
+import com.carlesso.goalfather.domain.model.Player
 import com.carlesso.goalfather.domain.model.PlayerId
 import com.carlesso.goalfather.domain.model.RoundStatus
+import com.carlesso.goalfather.domain.model.SolidarityPayment
 import com.carlesso.goalfather.domain.model.TransferOffer
+import com.carlesso.goalfather.domain.model.sumOfMoney
 import com.carlesso.goalfather.domain.result.OfferResult
 import com.carlesso.goalfather.domain.rules.AiDecision
 import com.carlesso.goalfather.domain.rules.OFFER_DEADLINE_SLOTS
@@ -28,6 +31,7 @@ import com.carlesso.goalfather.domain.rules.leagueStrengthOf
 import com.carlesso.goalfather.domain.rules.offerBlocker
 import com.carlesso.goalfather.domain.rules.playerResponse
 import com.carlesso.goalfather.domain.rules.releaseClauseOf
+import com.carlesso.goalfather.domain.rules.solidarityShares
 import com.carlesso.goalfather.domain.rules.squadMarketValue
 import com.carlesso.goalfather.domain.rules.stature
 import com.carlesso.goalfather.domain.rules.transferredTo
@@ -228,17 +232,23 @@ class TransferOfferService(
             .filter { it.id != offer.id }
             .mapNotNull { it.expire(ExpiryReason.PLAYER_TRANSFERRED) }
 
+        val solidarity = solidarityPayments(selling, seller, buyer, amount)
+        // O que cada lado paga ou recebe além do valor do acordo.
+        val handedOver = solidarity.sumOfMoney { it.amount }
+        val backToBuyer = solidarity.filter { it.receiverClubId == buyer.id }.sumOfMoney { it.amount }
+
         val completion = offerRepo.completeTransfer(
             accepted = accepted,
             seller = seller.copy(
-                cash = seller.cash + amount,
+                cash = seller.cash + amount - handedOver,
                 squad = seller.squad.filterNot { it.id == player.id },
             ),
             buyer = buyer.copy(
-                cash = buyer.cash - amount,
+                cash = buyer.cash - amount + backToBuyer,
                 squad = buyer.squad + player,
             ),
             rivals = rivals,
+            solidarity = solidarity,
         )
         return when (completion) {
             TransferCompletion.Completed -> {
@@ -249,6 +259,33 @@ class TransferOfferService(
             // contar o que de fato aconteceu com ela.
             TransferCompletion.OfferNoLongerPending -> current(offer.id)
             is TransferCompletion.Conflict -> OfferResult.Conflict(completion.clubId)
+        }
+    }
+
+    /**
+     * Os repasses de solidariedade que SAEM do vendedor (issue #142). A parte do
+     * próprio vendedor, quando ele também formou o jogador, fica no caixa dele e
+     * não vira repasse. Um formador que não existe mais no mundo também não: o
+     * dinheiro fica com o vendedor em vez de sumir.
+     */
+    private suspend fun solidarityPayments(player: Player, seller: Club, buyer: Club, fee: Money): List<SolidarityPayment> {
+        val shares = solidarityShares(player, seller, buyer, fee).filter { it.clubId != seller.id }
+        if (shares.isEmpty()) return emptyList()
+        val today = leagueRepo.today()
+        return shares.mapNotNull { share ->
+            val receiver = clubRepo.findById(share.clubId) ?: return@mapNotNull null
+            SolidarityPayment(
+                receiverClubId = receiver.id,
+                receiverClubName = receiver.name,
+                playerId = player.id,
+                playerName = player.name,
+                sellerClubId = seller.id,
+                sellerClubName = seller.name,
+                buyerClubId = buyer.id,
+                buyerClubName = buyer.name,
+                amount = share.amount,
+                paidOn = today,
+            )
         }
     }
 

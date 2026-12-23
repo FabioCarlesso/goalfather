@@ -259,6 +259,11 @@ sealed interface TransferResultDto {
     @Serializable
     @SerialName("PreContractSigned")
     data class PreContractSigned(val playerId: Long, val preContract: PreContractDto) : TransferResultDto
+
+    /** Menor de 18 entre países (issue #142). */
+    @Serializable
+    @SerialName("MinorInternationalTransfer")
+    data class MinorInternationalTransfer(val playerId: Long, val minAge: Int) : TransferResultDto
 }
 
 // ─── Mapeamento domínio → DTO ─────────────────────────────────────────────
@@ -428,4 +433,7 @@ fun TransferResult.toDto(competitions: List<GameCompetition> = emptyList(), toda
 
     is TransferResult.PreContractSigned ->
         TransferResultDto.PreContractSigned(playerId = playerId.value, preContract = preContract.toDto())
+
+    is TransferResult.MinorInternationalTransfer ->
+        TransferResultDto.MinorInternationalTransfer(playerId = playerId.value, minAge = minAge)
 }

@@ -4,6 +4,7 @@
 
 import type { Contract, Player, PreContractResult } from '../domain/types'
 import { MAX_SQUAD_SIZE, MIN_SQUAD_SIZE, squadViolationAfterSale, type OfferClub } from './offers'
+import { ADULT_AGE, isMinorInternational } from './internationalTransfers'
 import { windowBlocker } from './transferWindows'
 
 export const PRE_CONTRACT_DAYS = 180
@@ -37,8 +38,12 @@ export function preContractBlocker(
   incoming: number,
   today: string,
 ): Exclude<PreContractResult, { type: 'Signed' }> | null {
-  const contract = current.squad.find((p) => p.id === playerId)?.contract
+  const player = current.squad.find((p) => p.id === playerId)
+  const contract = player?.contract
   if (!contract || buyer.id === current.id) return { type: 'PlayerNotAvailable', playerId }
+  if (isMinorInternational(player, current.country?.code, buyer.country?.code)) {
+    return { type: 'MinorInternationalTransfer', playerId, minAge: ADULT_AGE }
+  }
   if (contract.preContract) return { type: 'PreContractSigned', playerId, preContract: contract.preContract }
   if (!canSignPreContract(contract, today)) {
     return { type: 'TooEarly', playerId, eligibleFrom: preContractEligibleFrom(contract) }

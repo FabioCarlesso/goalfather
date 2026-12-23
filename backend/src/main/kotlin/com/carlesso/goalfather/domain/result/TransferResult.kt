@@ -82,4 +82,12 @@ sealed interface TransferResult {
     @Serializable
     @SerialName("PreContractSigned")
     data class PreContractSigned(val playerId: PlayerId, val preContract: PreContract) : TransferResult
+
+    /**
+     * Menor de 18 anos entre países (issue #142): a FIFA proíbe, e o jogo não
+     * tem exceções. [minAge] viaja junto para a UI dizer a regra sem conhecê-la.
+     */
+    @Serializable
+    @SerialName("MinorInternationalTransfer")
+    data class MinorInternationalTransfer(val playerId: PlayerId, val minAge: Int) : TransferResult
 }

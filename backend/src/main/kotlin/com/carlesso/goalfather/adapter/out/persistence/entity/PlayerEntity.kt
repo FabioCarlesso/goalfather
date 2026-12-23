@@ -116,6 +116,10 @@ class PlayerEntity(
     @Column(name = "discipline_json", columnDefinition = "TEXT")
     var disciplineJson: String? = null,
 
+    /** Clubes por que passou (issue #142) em JSON; `null` = nunca trocou de clube no jogo. */
+    @Column(name = "career_json", columnDefinition = "TEXT")
+    var careerJson: String? = null,
+
     /**
      * Convocação para a seleção (issue #134): país e último dia da data FIFA.
      * As duas nulas = não convocado; o mapper remonta o `OnInternationalDuty`.

@@ -671,6 +671,40 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  # --- #142 Solidariedade ---
+  /api/clubs/{id}/solidarity-payments:
+    get:
+      tags: [Offers]
+      operationId: listSolidarityPayments
+      summary: Extrato de solidariedade do clube
+      description: |
+        Repasses do mecanismo de solidariedade (issue #142): 5% de cada venda
+        entre países vão para os clubes que formaram o jogador dos 12 aos 23
+        anos. Traz os 50 mais recentes em que o clube RECEBEU
+        (`receiverClubId` = o clube) ou PAGOU como vendedor (`sellerClubId` = o
+        clube). A parte de um vendedor que também formou o jogador fica com ele
+        e não aparece. Só o dono do clube lê.
+      parameters:
+        - $ref: '#/components/parameters/ClubIdPath'
+      responses:
+        '200':
+          description: Repasses, do mais novo ao mais antigo
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SolidarityPayment' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: O usuário não é dono do clube (`FORBIDDEN`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+  # --- fim #142 ---
+
   /api/offers:
     post:
       tags: [Offers]
@@ -2360,6 +2394,7 @@ components:
         - $ref: '#/components/schemas/TransferLimitReached'
         - $ref: '#/components/schemas/PlayerRefused'
         - $ref: '#/components/schemas/PreContractSigned'
+        - $ref: '#/components/schemas/MinorInternationalTransfer'
       discriminator:
         propertyName: type
         mapping:
@@ -2372,6 +2407,7 @@ components:
           TransferLimitReached: '#/components/schemas/TransferLimitReached'
           PlayerRefused:      '#/components/schemas/PlayerRefused'
           PreContractSigned:  '#/components/schemas/PreContractSigned'
+          MinorInternationalTransfer: '#/components/schemas/MinorInternationalTransfer'
 
     TransferSuccess:
       type: object
@@ -2597,6 +2633,7 @@ components:
         - $ref: '#/components/schemas/TransferLimitReached'
         - $ref: '#/components/schemas/PlayerRefused'
         - $ref: '#/components/schemas/PreContractSigned'
+        - $ref: '#/components/schemas/MinorInternationalTransfer'
       discriminator:
         propertyName: type
         mapping:
@@ -2616,6 +2653,7 @@ components:
           TransferLimitReached: '#/components/schemas/TransferLimitReached'
           PlayerRefused:      '#/components/schemas/PlayerRefused'
           PreContractSigned:  '#/components/schemas/PreContractSigned'
+          MinorInternationalTransfer: '#/components/schemas/MinorInternationalTransfer'
 
     OfferSuccess:
       description: Comando aplicado — `offer` traz o estado novo da proposta.
@@ -4434,6 +4472,47 @@ components:
           PlayerNotAvailable: '#/components/schemas/PlayerNotAvailable'
           Conflict:           '#/components/schemas/TransferConflict'
 
+    # --- #142 Transferência internacional ---
+    MinorInternationalTransfer:
+      description: |
+        Menor de 18 anos não se transfere entre países (regra da FIFA, sem
+        exceções no jogo). O livre menor de idade só assina no próprio país.
+      type: object
+      required: [type, playerId, minAge]
+      properties:
+        type:     { type: string, enum: [MinorInternationalTransfer] }
+        playerId: { type: integer, format: int64 }
+        minAge:   { type: integer, description: Idade mínima para se transferir entre países, example: 18 }
+
+    SolidarityPayment:
+      type: object
+      description: |
+        Um repasse de solidariedade: `amount` saiu do que o vendedor recebeu e
+        foi para o clube formador. Os nomes são os do momento da venda.
+      required:
+        - receiverClubId
+        - receiverClubName
+        - playerId
+        - playerName
+        - sellerClubId
+        - sellerClubName
+        - buyerClubId
+        - buyerClubName
+        - amount
+        - paidOn
+      properties:
+        receiverClubId:   { type: integer, format: int64 }
+        receiverClubName: { type: string }
+        playerId:         { type: integer, format: int64 }
+        playerName:       { type: string }
+        sellerClubId:     { type: integer, format: int64 }
+        sellerClubName:   { type: string }
+        buyerClubId:      { type: integer, format: int64 }
+        buyerClubName:    { type: string }
+        amount:           { type: integer, format: int64, description: Centavos de USD }
+        paidOn:           { type: string, format: date }
+    # --- fim #142 ---
+
     # --- #141 Pré-contrato ---
     PreContract:
       type: object
@@ -4468,6 +4547,7 @@ components:
         - $ref: '#/components/schemas/PreContractAccepted'
         - $ref: '#/components/schemas/PreContractTooEarly'
         - $ref: '#/components/schemas/PreContractSigned'
+        - $ref: '#/components/schemas/MinorInternationalTransfer'
         - $ref: '#/components/schemas/PlayerRefused'
         - $ref: '#/components/schemas/PlayerNotAvailable'
         - $ref: '#/components/schemas/SquadFull'
@@ -4480,6 +4560,7 @@ components:
           Signed:               '#/components/schemas/PreContractAccepted'
           TooEarly:             '#/components/schemas/PreContractTooEarly'
           PreContractSigned:    '#/components/schemas/PreContractSigned'
+          MinorInternationalTransfer: '#/components/schemas/MinorInternationalTransfer'
           PlayerRefused:        '#/components/schemas/PlayerRefused'
           PlayerNotAvailable:   '#/components/schemas/PlayerNotAvailable'
           SquadFull:            '#/components/schemas/SquadFull'

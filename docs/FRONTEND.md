@@ -246,6 +246,8 @@ As **propostas entre técnicos (issue #63)** seguem o mesmo desenho. As regras q
 
 O **pré-contrato (issue #141)** chega pronto no `Contract` do elenco: `canSignPreContract` liga o badge e o botão "Pré-contrato" da `ClubPage` (modal de termos da #138, hook `useSignPreContract`), e `preContract` mostra com quem e a partir de quando, além de desabilitar Renovar e Vender. O mock espelha `PreContractRules.kt` em `src/mocks/preContracts.ts` e move o jogador na virada do encaixe. O E2E (`e2e/pre-contract.spec.ts`) cobre a recusa de quem está longe dos 180 dias; assinar e mudar de clube pediria meses de encaixes, e fica no `PreContractIntegrationTest`.
 
+A **transferência internacional (issue #142)** aparece em dois lugares: o `ForeignLimitNotice` avisa, ao contratar (`MarketPage`, `ClubPage`), que o elenco passaria do `foreignPlayerLimit` (só aviso, o texto sai de `src/domain/foreigners.ts`), e o `SolidarityPanel` da aba Finanças lista o extrato de `GET /api/clubs/{id}/solidarity-payments`. O mock espelha as regras em `src/mocks/internationalTransfers.ts`.
+
 O mesmo confinamento vale para a **issue #57**: `SCORING_WEIGHT` (peso de cada posição no sorteio de quem finaliza) e `matchStats()` (projeção do stream em finalizações/defesas/cartões) espelham `Position.scoringWeight` e `domain/event/MatchStats.kt`, e vivem só em `src/mocks/engine.ts`. O componente `MatchStatsSummary` **não conta nada**: recebe o `MatchStats` que veio pronto no evento `FullTime` e só desenha. Como o elenco agora pesa por posição, a engine de mock recebe `SquadMember[]` (`{ id, pos }`) em vez de uma lista de ids.
 
 ### Navegação pelo mundo (issue #133)

@@ -24,6 +24,7 @@ import { EmptyState } from '../components/ui/EmptyState'
 import { ErrorState } from '../components/ui/ErrorState'
 import { LoadingState } from '../components/ui/LoadingState'
 import { CountryFlag } from '../components/CountryFlag'
+import { ForeignLimitNotice } from '../components/ForeignLimitNotice'
 import { ContractOfferModal } from '../components/ContractOfferModal'
 import { MIN_CONTRACT_SALARY_CENTS } from '../domain/contractOffers'
 import type { ContractOffer, MarketEntry, PlayerRefused } from '../domain/types'
@@ -206,16 +207,19 @@ export function MarketPage() {
           open
           title={`Contratar ${signing.player.name}`}
           description={
-            <p>
-              Sem contrato: {signing.player.name} só assina se aceitar o salário e a duração.
-              {signing.price === 0 ? (
-                'Sem taxa de transferência.'
-              ) : (
-                <>
-                  Taxa ao mercado: <span className="font-mono text-slate-100">{formatMoney(signing.price)}</span>.
-                </>
-              )}
-            </p>
+            <>
+              <p>
+                Sem contrato: {signing.player.name} só assina se aceitar o salário e a duração.{' '}
+                {signing.price === 0 ? (
+                  'Sem taxa de transferência.'
+                ) : (
+                  <>
+                    Taxa ao mercado: <span className="font-mono text-slate-100">{formatMoney(signing.price)}</span>.
+                  </>
+                )}
+              </p>
+              <ForeignLimitNotice player={signing.player} club={club} />
+            </>
           }
           initialOffer={INITIAL_OFFER}
           submitLabel="Oferecer contrato"

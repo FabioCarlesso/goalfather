@@ -144,6 +144,11 @@ sealed interface PreContractResultDto {
     @Serializable
     @SerialName("Conflict")
     data class Conflict(val clubId: Long) : PreContractResultDto
+
+    /** Menor de 18 entre países (issue #142) — mesmo schema do mercado. */
+    @Serializable
+    @SerialName("MinorInternationalTransfer")
+    data class MinorInternationalTransfer(val playerId: Long, val minAge: Int) : PreContractResultDto
 }
 
 /** A recusa como a API a descreve nas três rotas: a faixa de durações em duas pontas. */
